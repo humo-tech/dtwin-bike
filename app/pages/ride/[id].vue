@@ -464,6 +464,8 @@ onBeforeUnmount(() => {
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </div>
 
+      <MiniMap class="corner" :course="course" :at="hud.s" />
+
       <div class="panel bottom"><ElevationProfile :course="course" :at="hud.s" /></div>
 
       <div v-if="done" class="panel center">
@@ -495,9 +497,13 @@ p { margin: 0; }
 details label { display: block; margin-top: 8px; }
 details input[type='number'] { width: 70px; }
 details input[type='range'] { width: 100%; }
+.corner { position: absolute; top: 14px; right: 14px; }
 .bottom { position: absolute; left: 14px; right: 14px; bottom: 34px; padding: 8px; --profile-h: 76px; }
 .center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 22px 28px; display: grid; gap: 14px; }
 .center h2 { margin: 0; }
+@media (max-width: 1060px) {
+  .corner { top: 120px; }
+}
 @media (max-width: 900px) {
   .stats { gap: 12px; padding: 8px 12px; }
   .stats b { font-size: 18px; }

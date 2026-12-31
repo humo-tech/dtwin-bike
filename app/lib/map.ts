@@ -142,10 +142,22 @@ function style(): StyleSpecification {
   }
 }
 
-export function createMap(container: HTMLElement, options: Partial<maplibregl.MapOptions> = {}) {
+/** The same, without relief or buildings: cheap enough for a second map */
+function flat(): StyleSpecification {
+  const { terrain: _, sky: __, ...s } = style()
+  return {
+    ...s,
+    sources: { osm: s.sources.osm! },
+    layers: s.layers
+      .filter((l) => l.id !== 'hillshade')
+      .map((l) => (l.id === 'buildings' ? ({ ...l, layout: { visibility: 'none' } } as LayerSpecification) : l)),
+  }
+}
+
+export function createMap(container: HTMLElement, options: Partial<maplibregl.MapOptions> = {}, plain = false) {
   return new maplibregl.Map({
     container,
-    style: style(),
+    style: plain ? flat() : style(),
     maxPitch: 85,
     localIdeographFontFamily: "'Hiragino Sans', 'Noto Sans JP', sans-serif",
     attributionControl: {
