@@ -1,4 +1,4 @@
-// When the coach speaks, and about what. The words are Claude's (server/api/voice/coach.post.ts);
+// When the coach speaks, and about what. The words are Gemini's (server/api/voice/coach.post.ts);
 // deciding here, from the ride alone, keeps them on time and lets this be tested.
 import type { Course } from './course'
 import type { Landmark } from './landmarks'

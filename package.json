@@ -14,7 +14,6 @@
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.25.0",
     "@garmin/fitsdk": "^21.225.0",
     "@mapbox/vector-tile": "^3.0.0",
     "earcut": "^3.3.0",

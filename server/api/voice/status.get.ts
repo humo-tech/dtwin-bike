@@ -1,1 +1,4 @@
-export default defineEventHandler((event) => ({ configured: !!useRuntimeConfig(event).googleTtsApiKey }))
+export default defineEventHandler((event) => {
+  const { geminiApiKey, googleTtsApiKey } = useRuntimeConfig(event)
+  return { configured: !!geminiApiKey && !!googleTtsApiKey }
+})

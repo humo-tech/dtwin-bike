@@ -55,7 +55,7 @@ MapLibre keeps its camera above the terrain and has no public way to turn that o
 
 ### Coach (`coach.ts`, `landmarks.ts`, `voice.ts`)
 
-`Coach.tick()` (pure, testable) runs once a second on the ride page and decides when to speak and about what; `landmarks.ts` finds named places near the course in the vector tiles. `voice.ts` queues the cues, drops the ones that are out of date, and plays what `server/api/voice/coach.post.ts` returns: a line by Claude, spoken by Google Cloud Text-to-Speech. Without `NUXT_GOOGLE_TTS_API_KEY` the feature stays hidden. Claude's credentials come from `ANTHROPIC_API_KEY` or `ant auth login`. Send neither coordinates nor route names.
+`Coach.tick()` (pure, testable) runs once a second on the ride page and decides when to speak and about what; `landmarks.ts` finds named places near the course in the vector tiles. `voice.ts` queues the cues, drops the ones that are out of date, and plays what `server/api/voice/coach.post.ts` returns: a line by Gemini, spoken by Google Cloud Text-to-Speech. Without both `NUXT_GEMINI_API_KEY` and `NUXT_GOOGLE_TTS_API_KEY` the feature stays hidden. Send neither coordinates nor route names.
 
 ### Keys
 

@@ -1,7 +1,7 @@
-// One line from the coach: Claude writes it from the ride, Google Cloud Text-to-Speech says it.
+// One line from the coach: Gemini writes it from the ride, Google Cloud Text-to-Speech says it.
 // Only the numbers of the ride and names of places go out, never who is riding or coordinates.
-import Anthropic from '@anthropic-ai/sdk'
 
+const MODEL = 'gemini-3.5-flash-lite'
 const MAX_BODY = 4000
 const TIMEOUT_MS = 10_000
 const SYSTEM = `あなたはロードバイクのコーチ。室内のスマートトレーナーで実在の道を走っている人に、耳元で短く声をかける。
@@ -23,22 +23,28 @@ cue の種類:
 - heart-up: 心拍が上がってきた。少し楽にする方法を伝える。診断めいたことは言わない
 - place: name という場所のそば（type は種類）。確かに知っている有名な事実があれば添える。なければ名前だけを自然に織り込み、由来や歴史を作らない`
 
-let client: Anthropic | undefined
+interface Answer {
+  candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[]
+  promptFeedback?: { blockReason?: string }
+}
 
-async function write(body: string): Promise<string> {
-  // Finds ANTHROPIC_API_KEY, or the sign-in from `ant auth login`
-  client ??= new Anthropic({ timeout: TIMEOUT_MS, maxRetries: 0 })
-  const res = await client.beta.messages.create({
-    model: 'claude-opus-5-6',
-    max_tokens: 2000,
-    output_config: { effort: 'low' },
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    system: SYSTEM,
-    messages: [{ role: 'user', content: body }],
+async function write(body: string, key: string): Promise<string> {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: SYSTEM }] },
+      contents: [{ role: 'user', parts: [{ text: body }] }],
+      // The limit counts thinking too
+      generationConfig: { maxOutputTokens: 1000, thinkingConfig: { thinkingLevel: 'MINIMAL' } },
+    }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   })
-  const text = res.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('').trim()
-  if (res.stop_reason !== 'end_turn' || !text) throw new Error(`no line (${res.stop_reason})`)
+  if (!res.ok) throw new Error(`answered ${res.status}`)
+  const { candidates, promptFeedback } = (await res.json()) as Answer
+  const said = candidates?.[0]
+  const text = (said?.content?.parts ?? []).flatMap((p) => (p.text && !p.thought ? [p.text] : [])).join('').trim()
+  if (said?.finishReason !== 'STOP' || !text) throw new Error(`no line (${promptFeedback?.blockReason ?? said?.finishReason})`)
   return text
 }
 
@@ -49,25 +55,25 @@ async function speak(text: string, key: string, voice: string): Promise<string> 
     body: JSON.stringify({ input: { text }, voice: { languageCode: 'ja-JP', name: voice }, audioConfig: { audioEncoding: 'MP3' } }),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   })
-  if (!res.ok) throw new Error(`Google answered ${res.status}`)
+  if (!res.ok) throw new Error(`answered ${res.status}`)
   return ((await res.json()) as { audioContent: string }).audioContent
 }
 
 export default defineEventHandler(async (event) => {
-  const { googleTtsApiKey, coachVoice } = useRuntimeConfig(event)
-  if (!googleTtsApiKey) throw createError({ statusCode: 503, statusMessage: 'NUXT_GOOGLE_TTS_API_KEY is not set' })
+  const { geminiApiKey, googleTtsApiKey, coachVoice } = useRuntimeConfig(event)
+  if (!geminiApiKey || !googleTtsApiKey) throw createError({ statusCode: 503, statusMessage: 'NUXT_GEMINI_API_KEY or NUXT_GOOGLE_TTS_API_KEY is not set' })
   // Each call costs money. Other sites can't send this type here without a preflight, which fails
   if (!getHeader(event, 'content-type')?.startsWith('application/json')) throw createError({ statusCode: 415, statusMessage: 'JSON only' })
   const body = (await readRawBody(event)) ?? ''
   if (!body || body.length > MAX_BODY) throw createError({ statusCode: 400, statusMessage: 'Bad request' })
 
-  const text = await write(body).catch((e: Error) => {
-    console.warn('Claude:', e.message)
-    throw createError({ statusCode: 502, statusMessage: e instanceof Anthropic.APIError && e.status ? `Claude answered ${e.status}` : 'Claude could not write a line' })
+  const text = await write(body, geminiApiKey).catch((e: Error) => {
+    console.warn('Gemini:', e.message)
+    throw createError({ statusCode: 502, statusMessage: e.message.startsWith('answered') ? `Gemini ${e.message}` : 'Gemini could not write a line' })
   })
   const audio = await speak(text, googleTtsApiKey, coachVoice).catch((e: Error) => {
     console.warn('Text-to-Speech:', e.message)
-    throw createError({ statusCode: 502, statusMessage: 'Text-to-Speech failed' })
+    throw createError({ statusCode: 502, statusMessage: e.message.startsWith('answered') ? `Text-to-Speech ${e.message}` : 'Text-to-Speech failed' })
   })
   return { text, audio }
 })
