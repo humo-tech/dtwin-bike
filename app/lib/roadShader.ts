@@ -1,3 +1,4 @@
+import { haze } from './haze'
 import { DAYLIGHT, LIGHT_GAP } from './tunnel'
 import { Color, DoubleSide, ShaderMaterial, Vector3 } from 'three'
 
@@ -30,6 +31,7 @@ void main() {
 
 const fragmentShader = /* glsl */ `
 uniform vec3 uFog;
+uniform float uHaze;
 uniform vec3 uCamera;
 uniform float uLength;
 uniform float uInside; // the camera is in a tunnel
@@ -141,7 +143,7 @@ void main() {
   color = mix(sodium, color, outside);
   // Out of the mouth, everything is lost in the light
   color = mix(color, uLight, uInside * outside * 0.82);
-  color = mix(color, uFog, outside * (1.0 - uInside) * 0.88 * (1.0 - exp(-pow(length(vFromRider) / 1900.0, 1.5))));
+  color = mix(color, uFog, outside * (1.0 - uInside) * 0.88 * (1.0 - exp(-pow(length(vFromRider) / uHaze, 1.5))));
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
 }`
@@ -151,5 +153,5 @@ export const roadMaterial = (length: number) =>
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { uFog: { value: new Color('#4a3058') }, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 }, uLight: { value: new Color(DAYLIGHT) } },
+    uniforms: { uFog: { value: new Color('#4a3058') }, uHaze: haze, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 }, uLight: { value: new Color(DAYLIGHT) } },
   })

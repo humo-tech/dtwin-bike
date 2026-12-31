@@ -8,6 +8,7 @@ import { City } from './city'
 import { buildCyclist } from './cyclist'
 import { Road } from './road'
 import { Scenery } from './scenery'
+import { buildWind } from './wind'
 
 export interface RiderState {
   /** False in first person */
@@ -25,6 +26,14 @@ export interface RiderState {
   /** The camera is in a tunnel, where the map can't follow */
   inside: boolean
   lean: number
+  /** Radians the view tips, clockwise */
+  roll: number
+  /** m/s */
+  speed: number
+  /** Metres ridden */
+  gone: number
+  /** How much is made of the speed, 0 to 1 */
+  rush: number
   /** Radians */
   crank: number
   wheel: number
@@ -39,11 +48,13 @@ export function riderLayer(course: Course, loop: boolean): CustomLayerInterface 
   const scene = new Scene()
   const camera = new Camera()
   const cyclist = buildCyclist()
+  const wind = buildWind()
+  wind.mesh.rotation.order = 'YXZ'
   cyclist.root.rotation.order = 'YXZ'
   cyclist.root.scale.setScalar(1.35) // a little larger than life, to read from the chase camera
   const sun = new DirectionalLight('#ffd0b0', 2.4)
   sun.position.set(-3, 4, 1)
-  scene.add(cyclist.root, scenery.group, city.group, road.group, sun, new HemisphereLight('#b9b4ff', '#3a2a55', 2))
+  scene.add(cyclist.root, wind.mesh, scenery.group, city.group, road.group, sun, new HemisphereLight('#b9b4ff', '#3a2a55', 2))
 
   return {
     id: 'rider',
@@ -69,6 +80,9 @@ export function riderLayer(course: Course, loop: boolean): CustomLayerInterface 
       cyclist.pose(s.crank, s.wheel)
       // Yaw from -z (north) to the heading; the nose up on a climb; into the bend
       cyclist.root.rotation.set(Math.atan(s.grade / 100), Math.atan2(-s.heading[0], s.heading[1]), s.lean)
+      wind.mesh.rotation.copy(cyclist.root.rotation)
+      wind.mesh.rotation.z = 0
+      wind.blow(s.gone, s.speed, s.rush)
       const m = maplibregl.MercatorCoordinate.fromLngLat(s.at, s.altitude)
       const k = m.meterInMercatorCoordinateUnits()
       // Local metres (x east, y up, -z north) to Mercator (x east, y south, z up)
@@ -82,6 +96,7 @@ export function riderLayer(course: Course, loop: boolean): CustomLayerInterface 
         const view = new PerspectiveCamera((args.fov * 180) / Math.PI, width / height, 0.1, 4000)
         view.position.set(...s.camera)
         view.lookAt(...s.target)
+        view.rotateZ(-s.roll)
         view.updateMatrixWorld()
         camera.projectionMatrix.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse)
         renderer.setClearColor('#3a1a0a')

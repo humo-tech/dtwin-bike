@@ -7,7 +7,7 @@ import { HeartRateMonitor, PowerMeter, Trainer, hasWebBluetooth, type TrainerDat
 import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
 import { uploadRide } from '~/lib/intervals'
-import { createMap, maplibregl, showCourse, slimRoads } from '~/lib/map'
+import { createMap, maplibregl, setHaze, showCourse, slimRoads } from '~/lib/map'
 import { nextSpeed } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { riderLayer } from '~/lib/riderLayer'
@@ -16,11 +16,14 @@ import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 const SETTINGS_KEY = 'dtwin-bike:settings'
 const AUTOSAVE_MS = 15_000
 const STALE_MS = 3000
+const FOV = 36.87 // MapLibre's own
 const CAMERAS = {
   chase: { label: '追走', back: 15, up: 5, ahead: 11 },
   drone: { label: 'ドローン', back: 90, up: 55, ahead: 25 },
   rider: { label: '一人称', back: 0.5, up: 2.3, ahead: 26 },
 } as const
+/** The chase camera when speed is made the most of: low, and close behind */
+const CLOSE = { back: 8.5, up: 3.1, ahead: 12 }
 type CameraName = keyof typeof CAMERAS
 
 const el = ref<HTMLDivElement>()
@@ -40,7 +43,7 @@ const sending = ref(false)
 const flash = ref(0)
 const demoPower = ref(180)
 const camera = ref<CameraName>('chase')
-const settings = reactive({ rider: 70, bike: 9, difficulty: 100 })
+const settings = reactive({ rider: 70, bike: 9, difficulty: 100, rush: 0 })
 const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: undefined as number | undefined, speed: 0, grade: 0, s: 0, odo: 0, time: 0, lap: 1 })
 
 let map: maplibregl.Map | undefined
@@ -208,6 +211,8 @@ function start(c: Course) {
   let savedAt = 0
   let gradeAt = 0
   let wasInside = false
+  let fov = FOV
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
   let builtAt = -Infinity
   let builtS = -Infinity
 
@@ -298,8 +303,10 @@ function start(c: Course) {
     // No room for a drone in a tunnel: it comes down behind the rider on the way in
     const bore = c.tunnels?.find(([a, b]) => s > a - Math.max(50, v * 5) && s < b + 12)
     const view = bore && camera.value === 'drone' ? 'chase' : camera.value
-    const want = { ...CAMERAS[view] }
-    if (bore && view === 'chase') Object.assign(want, { back: 9, up: 2.7 })
+    const rush = settings.rush / 100
+    const want: { back: number; up: number; ahead: number } = { ...CAMERAS[view] }
+    if (view === 'chase') for (const k of ['back', 'up', 'ahead'] as const) want[k] += (CLOSE[k] - want[k]) * rush
+    if (bore && view === 'chase') Object.assign(want, { back: Math.min(9, want.back), up: 2.7 })
     const k = soft(2.5)
     cam = { back: cam.back + (want.back - cam.back) * k, up: cam.up + (want.up - cam.up) * k, ahead: cam.ahead + (want.ahead - cam.ahead) * k }
     // In a bend it closes up, before the corner comes between
@@ -322,8 +329,14 @@ function start(c: Course) {
     const rise = ((layer.road.heightAt(Math.min(c.length, s + cam.ahead)) ?? terrainAt(target) ?? ground) - ground) * 0.6
     const sight = ground + Math.min(rise, eye - ground - 0.5)
     const near = (p: [number, number], y: number): [number, number, number] => [(p[0] - at[0]) * 111_195 * Math.cos((at[1] * Math.PI) / 180), y - ground!, -(p[1] - at[1]) * 111_195]
-    layer.state = { visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, crank, wheel }
-    map!.jumpTo(map!.calculateCameraOptionsFromTo(new maplibregl.LngLat(...from), eye, new maplibregl.LngLat(...target), sight))
+    // The faster, the wider: what's beside the road goes by quicker
+    const pace = Math.min(1, v / 15)
+    const still = calm || view === 'drone' ? 0 : rush
+    fov += (FOV + 20 * still * pace - fov) * soft(1.5)
+    map!.setVerticalFieldOfView(fov)
+    const roll = -lean * 0.3 * still
+    layer.state = { visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, roll, speed: v, gone: hud.odo, rush: calm || !running.value ? 0 : rush, crank, wheel }
+    map!.jumpTo({ ...map!.calculateCameraOptionsFromTo(new maplibregl.LngLat(...from), eye, new maplibregl.LngLat(...target), sight), roll: (roll * 180) / Math.PI })
     map!.triggerRepaint()
 
     if (now - hudAt > 200) {
@@ -346,6 +359,7 @@ function toggle() {
 }
 
 watch(settings, (v) => localStorage.setItem(SETTINGS_KEY, JSON.stringify(v)))
+watch(() => settings.rush, (v) => map?.isStyleLoaded() && setHaze(map, v / 100))
 
 onMounted(async () => {
   bluetooth.value = hasWebBluetooth()
@@ -373,6 +387,7 @@ onMounted(async () => {
     // The road itself is ours; the map's line only shows the way in the distance
     map!.setPaintProperty('course-glow', 'line-opacity', 0.18)
     slimRoads(map!, c.points[0]![1])
+    setHaze(map!, settings.rush / 100)
     start(c)
   })
   intervals.value = await $fetch('/api/intervals/status').then((r) => r.configured, () => false)
@@ -444,6 +459,7 @@ onBeforeUnmount(() => {
           <label>体重 <input v-model.number="settings.rider" type="number" min="30" max="200" /> kg</label>
           <label>バイク <input v-model.number="settings.bike" type="number" min="4" max="40" /> kg</label>
           <label>勾配の再現度 {{ settings.difficulty }}%<input v-model.number="settings.difficulty" type="range" min="0" max="100" step="10" /></label>
+          <label>疾走感 {{ settings.rush }}%<input v-model.number="settings.rush" type="range" min="0" max="100" step="10" /></label>
         </details>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </div>

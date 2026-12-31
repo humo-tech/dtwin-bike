@@ -1,6 +1,7 @@
 // A tunnel round the road. MapLibre's ground can't have holes, so from outside each mouth first
 // wipes the depth behind it, and what's inside shows through; once the camera is in, the map
 // isn't seen at all (riderLayer draws the whole view)
+import { haze } from './haze'
 import { AlwaysDepth, BufferGeometry, EqualStencilFunc, ReplaceStencilOp, Color, DoubleSide, Float32BufferAttribute, Group, Mesh, ShaderMaterial, Vector3 } from 'three'
 
 const vertexShader = /* glsl */ `
@@ -20,6 +21,7 @@ void main() {
 const common = /* glsl */ `
 uniform vec3 uCamera;
 uniform vec3 uFog;
+uniform float uHaze;
 varying vec3 vTube;
 varying vec3 vNormal2;
 varying vec3 vFromRider;
@@ -95,7 +97,7 @@ void main() {
   vec3 color = base * (vec3(0.20, 0.19, 0.34) + vec3(0.62, 0.30, 0.24) * sun);
   // Lamplight spilling out round the mouth
   color += base * vec3(1.0, 0.50, 0.18) * 0.9 * vTube.z;
-  color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / 1900.0, 1.5))));
+  color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / uHaze, 1.5))));
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
 }`
@@ -119,7 +121,7 @@ void main() {
 }`
 
 export function tunnelMaterials() {
-  const uniforms = { uCamera: { value: new Vector3() }, uFog: { value: new Color('#4a3058') }, uLight: { value: new Color(DAYLIGHT) } }
+  const uniforms = { uCamera: { value: new Vector3() }, uFog: { value: new Color('#4a3058') }, uHaze: haze, uLight: { value: new Color(DAYLIGHT) } }
   const make = (fragmentShader: string, options = {}) => new ShaderMaterial({ vertexShader, fragmentShader, side: DoubleSide, uniforms, ...options })
   return {
     uniforms,

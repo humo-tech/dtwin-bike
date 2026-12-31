@@ -6,6 +6,7 @@ import type { ExpressionSpecification, LayerSpecification, StyleSpecification } 
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { FeatureCollection } from 'geojson'
 import { cumulative, type LngLat } from './geo'
+import { haze } from './haze'
 import { gradeRuns, tunnelAt, type Course } from './course'
 
 maplibregl.setWorkerUrl(workerUrl)
@@ -26,6 +27,16 @@ const road = (id: string, classes: string[], color: string, minzoom: number, ...
   paint: { 'line-color': color, 'line-width': byZoom(...width), 'line-opacity': ['match', ['get', 'brunnel'], 'tunnel', 0.35, 1] },
 })
 
+const SKY = {
+  'sky-color': '#141a44',
+  'horizon-color': '#f0776c',
+  'fog-color': '#4a3566',
+  'sky-horizon-blend': 0.75,
+  'horizon-fog-blend': 0.7,
+  'fog-ground-blend': 0.55,
+  'atmosphere-blend': 0,
+}
+
 function style(): StyleSpecification {
   const dem = { type: 'raster-dem' as const, url: 'https://tiles.mapterhorn.com/tilejson.json', tileSize: 512, encoding: 'terrarium' as const, maxzoom: 14 }
   return {
@@ -38,15 +49,7 @@ function style(): StyleSpecification {
       shade: dem,
     },
     terrain: { source: 'terrain', exaggeration: 1 },
-    sky: {
-      'sky-color': '#141a44',
-      'horizon-color': '#f0776c',
-      'fog-color': '#4a3566',
-      'sky-horizon-blend': 0.75,
-      'horizon-fog-blend': 0.7,
-      'fog-ground-blend': 0.55,
-      'atmosphere-blend': 0,
-    },
+    sky: SKY,
     light: { anchor: 'map', color: '#ffc7a8', intensity: 0.45, position: [1.3, 285, 60] },
     layers: [
       { id: 'ground', type: 'background', paint: { 'background-color': '#171b36' } },
@@ -166,6 +169,12 @@ export function slimRoads(map: maplibregl.Map, lat: number) {
     map.setPaintProperty(id, 'line-width', metres(wide, lat))
     map.setPaintProperty(id, 'line-color', color)
   }
+}
+
+/** How near the haze comes, 0 to 1 */
+export function setHaze(map: maplibregl.Map, near: number) {
+  haze.value = 1900 - 1250 * near
+  map.setSky({ ...SKY, 'fog-ground-blend': 0.55 - 0.4 * near })
 }
 
 /** The parts of a run that aren't in a tunnel */

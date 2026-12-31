@@ -1,5 +1,6 @@
 // The faces of the buildings: everything is drawn in metres on the wall, so a window is the
 // size of a window whatever the zoom
+import { haze } from './haze'
 import { CanvasTexture, Color, DoubleSide, LinearFilter, LinearMipmapLinearFilter, ShaderMaterial, SRGBColorSpace, Vector3 } from 'three'
 
 export const STYLE = { house: 0, block: 1, tower: 2, roof: 3, tiled: 4, beacon: 5 } as const
@@ -70,6 +71,7 @@ const fragmentShader = /* glsl */ `
 uniform float uTime;
 uniform sampler2D uSigns;
 uniform vec3 uFog;
+uniform float uHaze;
 uniform vec3 uCamera; // from the rider, as is everything here
 varying vec2 vWall;
 varying vec4 vInfo;
@@ -233,7 +235,7 @@ void main() {
   float sun = max(0.0, dot(n, normalize(vec3(-0.9, 0.35, -0.25))));
   vec3 color = base * (vec3(0.15, 0.14, 0.29) + vec3(0.05, 0.05, 0.10) * max(0.0, n.y) + vec3(0.62, 0.26, 0.20) * sun) + glow;
 
-  color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / 1900.0, 1.5))));
+  color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / uHaze, 1.5))));
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
 }`
@@ -243,6 +245,6 @@ export function cityMaterial() {
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { uTime: { value: 0 }, uSigns: { value: signAtlas() }, uFog: { value: new Color('#4a3058') }, uCamera: { value: new Vector3() } },
+    uniforms: { uTime: { value: 0 }, uSigns: { value: signAtlas() }, uFog: { value: new Color('#4a3058') }, uHaze: haze, uCamera: { value: new Vector3() } },
   })
 }
