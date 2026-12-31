@@ -3,6 +3,7 @@
 // the streets and the buildings that are there
 import { AdditiveBlending, BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Vector3, type InstancedMesh, type Material } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { onLight } from './light'
 import { nearestOn, type Line, type XY } from './crossroads'
 import { sampleElevation } from './dem'
 import type { LngLat } from './geo'
@@ -250,6 +251,14 @@ export class Roadside {
     glow: new MeshBasicMaterial({ map: this.light, transparent: true, opacity: 0.13, blending: AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     wire: new LineBasicMaterial({ color: '#0c0d1c' }),
   }
+
+  private unlight = onLight((l) => {
+    this.material.glow.opacity = 0.13 * (1 - l.day)
+    // Lit up at dusk; by day the sun does it
+    this.material.blades.emissiveIntensity = 0.55 * l.dusk
+    this.material.leaves.emissiveIntensity = 0.5 * l.dusk
+    this.material.glint.emissiveIntensity = 1.8 - 1.4 * l.day
+  })
 
   /** `from`..`to` is this stretch's own part of `rows`; `look` colours its ribbon */
   async build(rows: VergeRow[], from: number, to: number, lines: Line[], look: (i: number) => Look, road: Material, toLocal: (p: LngLat) => XY, toLngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<Group | undefined> {
@@ -500,6 +509,7 @@ export class Roadside {
   }
 
   dispose() {
+    this.unlight()
     for (const o of [...Object.values(this.geometry), ...Object.values(this.material), this.front, this.light]) o.dispose()
   }
 }

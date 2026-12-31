@@ -2,7 +2,8 @@
 // wipes the depth behind it, and what's inside shows through; once the camera is in, the map
 // isn't seen at all (riderLayer draws the whole view)
 import { haze } from './haze'
-import { AlwaysDepth, BufferGeometry, EqualStencilFunc, ReplaceStencilOp, Color, DoubleSide, Float32BufferAttribute, Group, Mesh, ShaderMaterial, Vector3 } from 'three'
+import { LIGHT_GLSL, lightUniforms } from './light'
+import { AlwaysDepth, BufferGeometry, EqualStencilFunc, ReplaceStencilOp, DoubleSide, Float32BufferAttribute, Group, Mesh, ShaderMaterial, Vector3 } from 'three'
 
 const vertexShader = /* glsl */ `
 attribute vec3 aTube; // metres up from the road, metres along the course, side (-1 left, 1 right)
@@ -18,7 +19,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * p;
 }`
 
-const common = /* glsl */ `
+const common = /* glsl */ `${LIGHT_GLSL}
 uniform vec3 uCamera;
 uniform vec3 uFog;
 uniform float uHaze;
@@ -93,8 +94,7 @@ void main() {
   vec2 c = vec2(vTube.x / 0.9, vTube.y / 1.8);
   float seam = band(fract(c.x), 0.025, 0.975, px.x / 0.9) * band(fract(c.y), 0.015, 0.985, px.y / 1.8);
   vec3 base = vec3(0.40, 0.38, 0.45) * (0.7 + 0.35 * noise(vec2(vTube.x * 0.4, vTube.y * 2.5))) * mix(1.0, 0.62 + 0.38 * seam, 1.0 - smoothstep(0.1, 0.4, max(px.x, px.y)));
-  float sun = max(0.0, dot(n, normalize(vec3(-0.9, 0.35, -0.25))));
-  vec3 color = base * (vec3(0.20, 0.19, 0.34) + vec3(0.62, 0.30, 0.24) * sun);
+  vec3 color = lit(base, n, vec3(0.20, 0.19, 0.34), vec3(0.0), vec3(0.62, 0.30, 0.24));
   // Lamplight spilling out round the mouth
   color += base * vec3(1.0, 0.50, 0.18) * 0.9 * vTube.z;
   color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / uHaze, 1.5))));
@@ -110,7 +110,6 @@ void main() {
   #include <colorspace_fragment>
 }`
 
-export const DAYLIGHT = '#ff9a78'
 const daylight = /* glsl */ `${common}
 uniform vec3 uLight;
 void main() {
@@ -121,7 +120,7 @@ void main() {
 }`
 
 export function tunnelMaterials() {
-  const uniforms = { uCamera: { value: new Vector3() }, uFog: { value: new Color('#4a3058') }, uHaze: haze, uLight: { value: new Color(DAYLIGHT) } }
+  const uniforms = { uCamera: { value: new Vector3() }, ...lightUniforms, uHaze: haze }
   const make = (fragmentShader: string, options = {}) => new ShaderMaterial({ vertexShader, fragmentShader, side: DoubleSide, uniforms, ...options })
   return {
     uniforms,

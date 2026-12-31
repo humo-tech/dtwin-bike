@@ -7,6 +7,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { FeatureCollection } from 'geojson'
 import { cumulative, type LngLat } from './geo'
 import { haze } from './haze'
+import { blend, DUSK, setLight, type Light } from './light'
 import { gradeRuns, tunnelAt, type Course } from './course'
 
 maplibregl.setWorkerUrl(workerUrl)
@@ -27,17 +28,53 @@ const road = (id: string, classes: string[], color: string, minzoom: number, ...
   paint: { 'line-color': color, 'line-width': byZoom(...width), 'line-opacity': ['match', ['get', 'brunnel'], 'tunnel', 0.35, 1] },
 })
 
-const SKY = {
-  'sky-color': '#141a44',
-  'horizon-color': '#f0776c',
-  'fog-color': '#4a3566',
+/** Every colour of the map, at dusk and by day */
+const COLOURS = {
+  ground: ['#171b36', '#a9b98c'],
+  wood: ['#12353c', '#4c8653'],
+  farmland: ['#24304a', '#c3c98b'],
+  grass: ['#1a4044', '#87b873'],
+  park: ['#15454a', '#6fae68'],
+  highlight: ['#8b5f86', '#fff6dc'],
+  shadow: ['#060818', '#2f4d45'],
+  accent: ['#1d2150', '#6f8f6a'],
+  water: ['#0d3f66', '#4a9bca'],
+  shore: ['#2fb4d8', '#eaf8fc'],
+  river: ['#1f7aa8', '#5aaad6'],
+  rail: ['#5f8f9c', '#7b838a'],
+  roadName: ['#c5c4ea', '#38425c'],
+  peak: ['#ffd3b0', '#5b3a20'],
+  place: ['#f1f0ff', '#1d2740'],
+  halo: ['#12152e', '#ffffff'],
+  path: ['#4a4f7c', '#b3a78c'],
+  minor: ['#4d5488', '#9297a0'],
+  secondary: ['#6b6fae', '#9da0aa'],
+  primary: ['#9a83c4', '#aaa8b0'],
+  motorway: ['#c98aa6', '#c0a090'],
+  building0: ['#343a6e', '#cfc8bd'],
+  building1: ['#4c4f94', '#c9ccd2'],
+  building2: ['#7a68bd', '#b9c3d2'],
+  building3: ['#e08fb0', '#aebfd4'],
+  // The streets as the ride page has them: thinner, and nearer to ours
+  minorSlim: ['#30325a', '#7f838d'],
+  secondarySlim: ['#363861', '#858993'],
+  primarySlim: ['#3e3c68', '#8b8d96'],
+} satisfies Record<string, [dusk: string, day: string]>
+type Colours = Record<keyof typeof COLOURS, string>
+const coloursIn = (l: Light) => Object.fromEntries(Object.entries(COLOURS).map(([k, v]) => [k, blend(l, v as [string, string])])) as Colours
+
+const skyIn = (l: Light, near = 0) => ({
+  'sky-color': blend(l, ['#141a44', '#3f8ddd']),
+  'horizon-color': blend(l, ['#f0776c', '#cfe6f6']),
+  'fog-color': blend(l, ['#4a3566', '#bcd6e6']),
   'sky-horizon-blend': 0.75,
   'horizon-fog-blend': 0.7,
-  'fog-ground-blend': 0.55,
+  'fog-ground-blend': Math.max(0.05, 0.55 - 0.4 * near),
   'atmosphere-blend': 0,
-}
+})
 
-function style(): StyleSpecification {
+function style(l: Light = DUSK): StyleSpecification {
+  const c = coloursIn(l)
   const dem = { type: 'raster-dem' as const, url: 'https://tiles.mapterhorn.com/tilejson.json', tileSize: 512, encoding: 'terrarium' as const, maxzoom: 14 }
   return {
     version: 8,
@@ -48,20 +85,22 @@ function style(): StyleSpecification {
       terrain: dem,
       shade: dem,
     },
+    // The ground is drawn once and kept: a colour on its way to another would stay halfway
+    transition: { duration: 0, delay: 0 },
     terrain: { source: 'terrain', exaggeration: 1 },
-    sky: SKY,
-    light: { anchor: 'map', color: '#ffc7a8', intensity: 0.45, position: [1.3, 285, 60] },
+    sky: skyIn(l),
+    light: { anchor: 'map', color: blend(l, ['#ffc7a8', '#ffffff']), intensity: 0.45, position: [1.3, 285, 60] },
     layers: [
-      { id: 'ground', type: 'background', paint: { 'background-color': '#171b36' } },
+      { id: 'ground', type: 'background', paint: { 'background-color': c.ground } },
       {
         id: 'wood',
         type: 'fill',
         source: 'osm',
         'source-layer': 'landcover',
         filter: cls('wood', 'grass', 'farmland', 'wetland'),
-        paint: { 'fill-color': ['match', ['get', 'class'], 'wood', '#12353c', 'farmland', '#24304a', '#1a4044'], 'fill-opacity': 0.85 },
+        paint: { 'fill-color': ['match', ['get', 'class'], 'wood', c.wood, 'farmland', c.farmland, c.grass], 'fill-opacity': 0.85 },
       },
-      { id: 'park', type: 'fill', source: 'osm', 'source-layer': 'park', minzoom: 11, paint: { 'fill-color': '#15454a', 'fill-opacity': 0.35 } },
+      { id: 'park', type: 'fill', source: 'osm', 'source-layer': 'park', minzoom: 11, paint: { 'fill-color': c.park, 'fill-opacity': 0.35 } },
       {
         id: 'hillshade',
         type: 'hillshade',
@@ -70,19 +109,19 @@ function style(): StyleSpecification {
           'hillshade-exaggeration': 0.55,
           'hillshade-illumination-direction': 285,
           'hillshade-illumination-anchor': 'map',
-          'hillshade-highlight-color': '#8b5f86',
-          'hillshade-shadow-color': '#060818',
-          'hillshade-accent-color': '#1d2150',
+          'hillshade-highlight-color': c.highlight,
+          'hillshade-shadow-color': c.shadow,
+          'hillshade-accent-color': c.accent,
         },
       },
-      { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': '#0d3f66' } },
-      { id: 'shore', type: 'line', source: 'osm', 'source-layer': 'water', minzoom: 9, paint: { 'line-color': '#2fb4d8', 'line-opacity': 0.5, 'line-width': 1 } },
-      { id: 'river', type: 'line', source: 'osm', 'source-layer': 'waterway', paint: { 'line-color': '#1f7aa8', 'line-width': byZoom(9, 0.5, 14, 1.5, 18, 8) } },
-      road('path', ['path', 'track'], '#4a4f7c', 13, 13, 0.4, 16, 1.5, 19, 8),
-      road('minor', ['minor', 'service'], '#4d5488', 12, 12, 0.3, 15, 2, 19, 26),
-      road('secondary', ['secondary', 'tertiary'], '#6b6fae', 9, 9, 0.4, 14, 2.5, 19, 42),
-      road('primary', ['primary', 'trunk'], '#9a83c4', 6, 6, 0.4, 14, 3.5, 19, 56),
-      road('motorway', ['motorway'], '#c98aa6', 5, 5, 0.5, 14, 4, 19, 64),
+      { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': c.water } },
+      { id: 'shore', type: 'line', source: 'osm', 'source-layer': 'water', minzoom: 9, paint: { 'line-color': c.shore, 'line-opacity': 0.5, 'line-width': 1 } },
+      { id: 'river', type: 'line', source: 'osm', 'source-layer': 'waterway', paint: { 'line-color': c.river, 'line-width': byZoom(9, 0.5, 14, 1.5, 18, 8) } },
+      road('path', ['path', 'track'], c.path, 13, 13, 0.4, 16, 1.5, 19, 8),
+      road('minor', ['minor', 'service'], c.minor, 12, 12, 0.3, 15, 2, 19, 26),
+      road('secondary', ['secondary', 'tertiary'], c.secondary, 9, 9, 0.4, 14, 2.5, 19, 42),
+      road('primary', ['primary', 'trunk'], c.primary, 6, 6, 0.4, 14, 3.5, 19, 56),
+      road('motorway', ['motorway'], c.motorway, 5, 5, 0.5, 14, 4, 19, 64),
       {
         id: 'rail',
         type: 'line',
@@ -90,7 +129,7 @@ function style(): StyleSpecification {
         'source-layer': 'transportation',
         minzoom: 10,
         filter: cls('rail', 'transit'),
-        paint: { 'line-color': '#5f8f9c', 'line-width': byZoom(10, 0.4, 16, 2, 19, 6), 'line-dasharray': [4, 2] },
+        paint: { 'line-color': c.rail, 'line-width': byZoom(10, 0.4, 16, 2, 19, 6), 'line-dasharray': [4, 2] },
       },
       {
         id: 'buildings',
@@ -99,7 +138,7 @@ function style(): StyleSpecification {
         'source-layer': 'building',
         minzoom: 13,
         paint: {
-          'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 5], 0, '#343a6e', 25, '#4c4f94', 80, '#7a68bd', 200, '#e08fb0'],
+          'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 5], 0, c.building0, 25, c.building1, 80, c.building2, 200, c.building3],
           'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 5],
           'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
           'fill-extrusion-opacity': 0.92,
@@ -113,7 +152,7 @@ function style(): StyleSpecification {
         'source-layer': 'transportation_name',
         minzoom: 13,
         layout: { 'symbol-placement': 'line', 'text-field': NAME, 'text-font': FONT, 'text-size': 11 },
-        paint: { 'text-color': '#c5c4ea', 'text-halo-color': '#12152e', 'text-halo-width': 1.4 },
+        paint: { 'text-color': c.roadName, 'text-halo-color': c.halo, 'text-halo-width': 1.4 },
       },
       {
         id: 'peaks',
@@ -123,7 +162,7 @@ function style(): StyleSpecification {
         minzoom: 10,
         filter: ['all', ['has', 'name'], ['has', 'ele']],
         layout: { 'text-field': ['concat', '▲ ', NAME, '\n', ['to-string', ['get', 'ele']], 'm'], 'text-font': FONT, 'text-size': 12 },
-        paint: { 'text-color': '#ffd3b0', 'text-halo-color': '#12152e', 'text-halo-width': 1.4 },
+        paint: { 'text-color': c.peak, 'text-halo-color': c.halo, 'text-halo-width': 1.4 },
       },
       {
         id: 'places',
@@ -136,7 +175,7 @@ function style(): StyleSpecification {
           'text-size': ['match', ['get', 'class'], ['country', 'state', 'province', 'city'], 16, 'town', 14, 12],
           'symbol-sort-key': ['coalesce', ['get', 'rank'], 99],
         },
-        paint: { 'text-color': '#f1f0ff', 'text-halo-color': '#12152e', 'text-halo-width': 1.6 },
+        paint: { 'text-color': c.place, 'text-halo-color': c.halo, 'text-halo-width': 1.6 },
       },
     ],
   }
@@ -177,16 +216,24 @@ const metres = (m: number, lat: number) => {
 
 /** For the ride: the map's streets no wider than ours, which are laid over them near by */
 export function slimRoads(map: maplibregl.Map, lat: number) {
-  for (const [id, wide, color] of [['minor', 3.6, '#30325a'], ['secondary', 6, '#363861'], ['primary', 7.6, '#3e3c68']] as const) {
-    map.setPaintProperty(id, 'line-width', metres(wide, lat))
-    map.setPaintProperty(id, 'line-color', color)
-  }
+  for (const [id, wide] of [['minor', 3.6], ['secondary', 6], ['primary', 7.6]] as const) map.setPaintProperty(id, 'line-width', metres(wide, lat))
 }
 
-/** How near the haze comes: 0 for hardly, 1 for a few hundred metres, and beyond */
-export function setHaze(map: maplibregl.Map, near: number) {
+/** The ride's light, on the map and on everything of ours. `near` is how close the haze comes: 0 for hardly, 1 for a few hundred metres, and beyond */
+export function setAir(map: maplibregl.Map, l: Light, near: number) {
   haze.value = 1900 * 0.34 ** near
-  map.setSky({ ...SKY, 'fog-ground-blend': Math.max(0.05, 0.55 - 0.4 * near) })
+  setLight(l)
+  map.setSky(skyIn(l, near))
+  const c = coloursIn(l)
+  const slim: Record<string, string> = { minor: c.minorSlim, secondary: c.secondarySlim, primary: c.primarySlim }
+  const { layers, light } = style(l)
+  map.setLight(light!)
+  for (const layer of layers) {
+    for (const [name, value] of Object.entries(layer.paint ?? {})) {
+      if (!name.endsWith('color')) continue
+      map.setPaintProperty(layer.id, name as 'line-color', name === 'line-color' && slim[layer.id] ? slim[layer.id]! : value)
+    }
+  }
 }
 
 /** The parts of a run that aren't in a tunnel */

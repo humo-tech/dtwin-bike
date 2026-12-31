@@ -37,6 +37,7 @@ MapLibre draws the terrain, ground, far roads, motorways, footpaths, water, labe
 - The camera matrix is MapLibre's, so Three's frustum culling can't be relied on; hence `frustumCulled = false` on some meshes.
 - There are two height profiles. Physics, trainer grade and recordings use the smoothed `course`; anything on screen must use `road.heightAt(s)`, or it floats above or sinks into the road.
 - `roadPath.ts` is the pure, testable geometry; `road.ts` turns it into meshes in stretches, and `sideStreets.ts` adds the streets round each stretch, blended to the ridden road's height. `crossroads.ts` (pure, testable) finds the junctions; they reach `roadShader.ts` as the `aMouth` attribute, which breaks lines and paints crossings. `city.ts` builds buildings per z14 vector tile. Their shapes and heights come from OSM; windows, shops, signs and roofs are invented.
+- `light.ts` holds the light (dusk, day). Its uniforms are shared by every shader, which must light with `lit()` and scale lamplight by `uLamp`; Three.js materials follow through `onLight`, the map's colours through `setAir` in `map.ts`. New colours need a day version too. The map's paint has no transitions, because the terrain keeps what it drew mid-way.
 - `milestones.ts` puts balloons at every kilometre *ridden*, so on a loop they move from lap to lap.
 
 ### Tunnels (`tunnel.ts`)

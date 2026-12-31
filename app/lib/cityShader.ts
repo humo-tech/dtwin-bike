@@ -1,7 +1,8 @@
 // The faces of the buildings: everything is drawn in metres on the wall, so a window is the
 // size of a window whatever the zoom
 import { haze } from './haze'
-import { CanvasTexture, Color, DoubleSide, LinearFilter, LinearMipmapLinearFilter, ShaderMaterial, SRGBColorSpace, Vector3 } from 'three'
+import { LIGHT_GLSL, lightUniforms } from './light'
+import { CanvasTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter, ShaderMaterial, SRGBColorSpace, Vector3 } from 'three'
 
 export const STYLE = { house: 0, block: 1, tower: 2, roof: 3, tiled: 4, beacon: 5 } as const
 
@@ -67,7 +68,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * p;
 }`
 
-const fragmentShader = /* glsl */ `
+const fragmentShader = /* glsl */ `${LIGHT_GLSL}
 uniform float uTime;
 uniform sampler2D uSigns;
 uniform vec3 uFog;
@@ -111,6 +112,7 @@ void main() {
 
   vec3 base;
   vec3 glow = vec3(0.0);
+  float byDay = 0.06; // of the glow, what's left with the lamps off
 
   if (style == 5) {
     float on = 0.35 + 0.65 * smoothstep(-0.2, 0.5, sin(uTime * 2.6 + r1 * 1.5));
@@ -163,19 +165,20 @@ void main() {
     // Offices light whole floors; homes a room here and there
     float busy = tower ? mix(0.15, 0.85, hash(vec2(cell.y, seed))) : 0.30 + 0.25 * r1;
     float room = hash(cell + vec2(seed, seed * 0.37));
-    float lit = step(room, busy);
+    float isLit = step(room, busy);
     float tint = hash(cell * 1.7 + seed);
     vec3 lamp = tower ? mix(vec3(0.75, 0.88, 1.0), vec3(1.0, 0.80, 0.55), step(0.55, tint))
                       : tint < 0.68 ? vec3(1.0, 0.72, 0.36) : tint < 0.88 ? vec3(1.0, 0.88, 0.70) : tint < 0.95 ? vec3(1.0, 0.48, 0.70) : vec3(0.45, 0.85, 1.0);
     // Glass that isn't lit has the sunset in it
     vec3 glass = mix(vec3(0.07, 0.09, 0.22), vec3(0.62, 0.30, 0.42), clamp(vWall.y / max(height, 25.0), 0.0, 1.0) * (tower ? 0.75 : 0.4));
+    glass = mix(mix(vec3(0.10, 0.16, 0.22), vec3(0.34, 0.50, 0.66), 0.35 + 0.65 * hash(cell + seed)), glass, uLamp);
     vec2 inside = (f - box.xy) / (box.zw - box.xy);
     float curtain = tower ? 1.0 : mix(1.0, 0.62, step(abs(inside.x - 0.5), 0.5) * step(0.32, abs(inside.x - 0.5)));
     float frame = tower ? 1.0 : 1.0 - 0.75 * band(inside.x, 0.47, 0.53, w.x * 2.0) * (1.0 - far);
     float dim = 0.55 + 0.45 * hash(cell + 5.0);
 
     vec3 window = mix(glass, vec3(0.0), 0.0);
-    vec3 light = lamp * lit * dim * curtain * (0.75 + 0.35 * inside.y);
+    vec3 light = lamp * isLit * dim * curtain * (0.75 + 0.35 * inside.y);
     float mask = mix(pane, cover * below, far);
     base = mix(base, window * frame, mask);
     glow += mask * frame * mix(light, lamp * busy * 0.55, far) * (tower ? 0.85 : 1.0);
@@ -208,6 +211,7 @@ void main() {
       vec2 s = vec2(vWall.x / 0.42, (vWall.y - 2.5) / 0.45);
       float word = step(0.3, hash(floor(vec2(s.x, 0.0)) + seed)) * band(fract(s.x), 0.14, 0.86, px.x) * band(s.y, 0.08, 0.92, px.y);
       float stroke = step(0.45, hash(floor(s * vec2(5.0, 5.0)) + seed * 0.7));
+      byDay = 0.5;
       glow += sign * (hue * 0.75 + word * stroke * vec3(0.9) * (1.0 - smoothstep(0.03, 0.12, px.x)));
       if (r3 > 0.45) {
         float awning = band(vWall.x, 0.2, len - 0.2, px.x) * band(vWall.y, 1.95 + 0.08 * abs(sin(vWall.x * 5.2)), 2.4, px.y);
@@ -224,16 +228,15 @@ void main() {
         vec3 paint = textureGrad(uSigns, vec2((which + s.x) / 8.0, s.y), vec2(dFdx(vWall.x) / 10.4, dFdx(vWall.y) / tall), vec2(dFdy(vWall.x) / 10.4, dFdy(vWall.y) / tall)).rgb;
         base = paint * 0.25;
         glow = paint * 0.9;
+        byDay = 0.7;
       }
     }
     // The street's light on the lowest metres
-    glow += base * vec3(1.0, 0.62, 0.40) * 0.55 * exp(-max(vWall.y, 0.0) / 3.5);
+    glow += base * vec3(1.0, 0.62, 0.40) * 0.55 * uLamp * exp(-max(vWall.y, 0.0) / 3.5);
   }
 
-  // Low sun from the west-north-west, violet sky everywhere else
-  vec3 n = normalize(vNormal2);
-  float sun = max(0.0, dot(n, normalize(vec3(-0.9, 0.35, -0.25))));
-  vec3 color = base * (vec3(0.15, 0.14, 0.29) + vec3(0.05, 0.05, 0.10) * max(0.0, n.y) + vec3(0.62, 0.26, 0.20) * sun) + glow;
+  // At dusk a low sun, and violet sky everywhere else
+  vec3 color = lit(base, normalize(vNormal2), vec3(0.15, 0.14, 0.29), vec3(0.05, 0.05, 0.10), vec3(0.62, 0.26, 0.20)) + glow * mix(byDay, 1.0, uLamp);
 
   color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / uHaze, 1.5))));
   gl_FragColor = vec4(color, 1.0);
@@ -245,6 +248,6 @@ export function cityMaterial() {
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { uTime: { value: 0 }, uSigns: { value: signAtlas() }, uFog: { value: new Color('#4a3058') }, uHaze: haze, uCamera: { value: new Vector3() } },
+    uniforms: { uTime: { value: 0 }, uSigns: { value: signAtlas() }, ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() } },
   })
 }

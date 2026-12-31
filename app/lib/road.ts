@@ -3,6 +3,7 @@
 import { BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, LineSegments, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DECK, buildBridge, runsOf, type BridgeParts } from './bridge'
+import { onLight } from './light'
 import { gradeColor, tunnelAt, valueAt, type Course } from './course'
 import { KINDS, findNodes, mouthAt, mouthFrom, nearestOn, type Line, type Node } from './crossroads'
 import { sampleElevation } from './dem'
@@ -52,6 +53,8 @@ export class Road {
   private bulb = new MeshStandardMaterial({ color: '#ffe0b0', emissive: '#ffc070', emissiveIntensity: 2.5 })
   private box = new BoxGeometry(1, 1, 1)
   private concrete = new MeshStandardMaterial({ color: '#77738f', roughness: 0.95 })
+
+  private unlight = onLight((l) => (this.bulb.emissiveIntensity = 2.5 * (1 - l.day)))
 
   constructor(private course: Course, private loop: boolean) {
     this.material = roadMaterial(course.length)
@@ -324,6 +327,7 @@ export class Road {
   }
 
   dispose() {
+    this.unlight()
     for (const st of this.stretches.values()) this.drop(st)
     this.stretches.clear()
     for (const o of [this.material, ...this.sideMaterials, this.box, this.concrete, this.pole, this.head, this.dark, this.bulb, this.roadside, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()

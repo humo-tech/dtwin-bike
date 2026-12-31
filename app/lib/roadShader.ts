@@ -1,6 +1,7 @@
 import { haze } from './haze'
-import { DAYLIGHT, LIGHT_GAP } from './tunnel'
-import { Color, DoubleSide, ShaderMaterial, Vector3 } from 'three'
+import { LIGHT_GLSL, lightUniforms } from './light'
+import { LIGHT_GAP } from './tunnel'
+import { DoubleSide, ShaderMaterial, Vector3 } from 'three'
 
 /** Metres between street lamps */
 export const LAMP_GAP = 32
@@ -29,7 +30,8 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * p;
 }`
 
-const fragmentShader = /* glsl */ `
+const fragmentShader = /* glsl */ `${LIGHT_GLSL}
+uniform vec3 uGlance;
 uniform vec3 uFog;
 uniform float uHaze;
 uniform vec3 uCamera;
@@ -102,7 +104,7 @@ void main() {
       base = mix(vec3(0.17, 0.165, 0.21) * (0.75 + 0.5 * noise(vRoad * vec2(1.3, 0.6))), lid, gutter);
     }
     float away = (fract(s / ${LAMP_GAP.toFixed(1)}) - 0.5) * ${LAMP_GAP.toFixed(1)};
-    glow += min(vKind.z, 1.0) * base * vec3(1.0, 0.70, 0.42) * 2.2 * exp(-away * away / 50.0);
+    glow += uLamp * min(vKind.z, 1.0) * base * vec3(1.0, 0.70, 0.42) * 2.2 * exp(-away * away / 50.0);
   } else if (vKind.w > 2.5) {
     base = vec3(0.55, 0.56, 0.68); // a bridge's handrail, lit along its top
     glow = vec3(0.10, 0.55, 0.52) * smoothstep(0.5, 1.0, n.y) * (1.0 - smoothstep(1.0, 2.0, vKind.z));
@@ -161,16 +163,15 @@ void main() {
     // Lamplight, from the left
     float away = (fract(s / ${LAMP_GAP.toFixed(1)}) - 0.5) * ${LAMP_GAP.toFixed(1)};
     vec2 pool = vec2(x + halfW - 1.2, away) / vec2(4.6, 7.0);
-    glow += min(vKind.z, 1.0) * outside * base * vec3(1.0, 0.70, 0.42) * 4.2 * exp(-dot(pool, pool));
+    glow += uLamp * min(vKind.z, 1.0) * outside * base * vec3(1.0, 0.70, 0.42) * 4.2 * exp(-dot(pool, pool));
 
     // The evening sky, off the asphalt, at a glancing angle
     vec3 view = normalize(uCamera - vFromRider);
     float glance = pow(1.0 - clamp(dot(view, n), 0.0, 1.0), 5.0);
-    glow += outside * vec3(0.42, 0.20, 0.26) * glance * 0.45 * paved * (0.6 + 0.4 * noise(vRoad * vec2(1.2, 0.4)));
+    glow += outside * uGlance * glance * 0.45 * paved * (0.6 + 0.4 * noise(vRoad * vec2(1.2, 0.4)));
   }
 
-  float sun = max(0.0, dot(n, normalize(vec3(-0.9, 0.35, -0.25))));
-  vec3 color = base * (vec3(0.28, 0.27, 0.44) + vec3(0.12, 0.11, 0.18) * max(0.0, n.y) + vec3(0.62, 0.30, 0.24) * sun) + glow;
+  vec3 color = lit(base, n, vec3(0.28, 0.27, 0.44), vec3(0.12, 0.11, 0.18), vec3(0.62, 0.30, 0.24)) + glow;
   // Sodium light, from a row of lamps down each side
   float along = (fract(s / ${LIGHT_GAP.toFixed(1)}) - 0.5) * ${LIGHT_GAP.toFixed(1)};
   vec3 sodium = base * vec3(1.0, 0.56, 0.20) * (1.25 + 1.5 * exp(-along * along * 0.12)) + glow;
@@ -188,5 +189,5 @@ export const roadMaterial = (length: number) =>
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { uFog: { value: new Color('#4a3058') }, uHaze: haze, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 }, uLight: { value: new Color(DAYLIGHT) } },
+    uniforms: { ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 } },
   })

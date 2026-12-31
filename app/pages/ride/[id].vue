@@ -8,7 +8,8 @@ import { HeartRateMonitor, PowerMeter, Trainer, hasWebBluetooth, type TrainerDat
 import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
 import { findLandmarks } from '~/lib/landmarks'
-import { createMap, maplibregl, setHaze, showCourse, slimRoads } from '~/lib/map'
+import { blend, DAY, DUSK, lightNow, OUTSIDE } from '~/lib/light'
+import { createMap, maplibregl, setAir, showCourse, slimRoads } from '~/lib/map'
 import { nextSpeed } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { riderLayer } from '~/lib/riderLayer'
@@ -27,6 +28,7 @@ const CAMERAS = {
 /** The chase camera when speed is made the most of: low, and close behind */
 const CLOSE = { back: 8.5, up: 3.1, ahead: 12 }
 type CameraName = keyof typeof CAMERAS
+const SKIES = { dusk: { label: '夕方', light: DUSK }, day: { label: '昼', light: DAY } }
 
 const el = ref<HTMLDivElement>()
 const route = shallowRef<SavedRoute>()
@@ -44,9 +46,11 @@ const flash = ref(0)
 /** Both keys are on the server */
 const canSpeak = ref(false)
 const line = ref('')
+/** What a tunnel's end flashes with */
+const outside = ref(OUTSIDE[0])
 const demoPower = ref(180)
 const camera = ref<CameraName>('chase')
-const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coach: true })
+const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coach: true, sky: 'dusk' as keyof typeof SKIES })
 /** 1 at the usual 70% */
 const rush = computed(() => settings.thrill / 70)
 const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: undefined as number | undefined, speed: 0, grade: 0, s: 0, odo: 0, time: 0, lap: 1 })
@@ -65,6 +69,7 @@ let record: SavedRide | undefined
 let coach: Coach | undefined
 let voice: Voice | undefined
 let namedTo = 0
+let ready = false
 
 const course = computed<Course | undefined>(() => route.value?.course)
 const isLoop = computed(() => !!course.value && distance(course.value.points[0]!, course.value.points.at(-1)!) < 60)
@@ -389,7 +394,13 @@ function toggle() {
 }
 
 watch(settings, (v) => localStorage.setItem(SETTINGS_KEY, JSON.stringify(v)))
-watch(rush, (v) => map?.isStyleLoaded() && setHaze(map, v))
+/** Light, haze and sky, as the settings have them */
+function air() {
+  if (!ready) return
+  setAir(map!, (SKIES[settings.sky] ?? SKIES.dusk).light, rush.value)
+  outside.value = blend(lightNow(), OUTSIDE)
+}
+watch([rush, () => settings.sky], air)
 
 onMounted(async () => {
   bluetooth.value = hasWebBluetooth()
@@ -417,7 +428,8 @@ onMounted(async () => {
     // The road itself is ours; the map's line only shows the way in the distance
     map!.setPaintProperty('course-glow', 'line-opacity', 0.18)
     slimRoads(map!, c.points[0]![1])
-    setHaze(map!, rush.value)
+    ready = true
+    air()
     start(c)
   })
   canSpeak.value = await $fetch('/api/voice/status').then((r) => r.configured, () => false)
@@ -452,7 +464,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="fill">
     <div ref="el" class="fill" />
-    <div v-if="flash" :key="flash" class="fill flash" />
+    <div v-if="flash" :key="flash" class="fill flash" :style="{ background: outside }" />
 
     <p v-if="missing" class="panel center">このルートは見つかりません。<NuxtLink to="/">戻る</NuxtLink></p>
 
@@ -485,6 +497,9 @@ onBeforeUnmount(() => {
         <div class="row" role="group" aria-label="カメラ">
           <button v-for="(c, k) in CAMERAS" :key="k" :aria-pressed="camera === k" @click="camera = k">{{ c.label }}</button>
         </div>
+        <div class="row" role="group" aria-label="時間帯">
+          <button v-for="(k, name) in SKIES" :key="name" :aria-pressed="settings.sky === name" @click="settings.sky = name">{{ k.label }}</button>
+        </div>
         <details>
           <summary>設定</summary>
           <label>体重 <input v-model.number="settings.rider" type="number" min="30" max="200" /> kg</label>
@@ -516,7 +531,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.flash { background: #ffb08c; opacity: 0; pointer-events: none; animation: flash 0.9s ease-out; }
+.flash { opacity: 0; pointer-events: none; animation: flash 0.9s ease-out; }
 @keyframes flash { from { opacity: 0.85; } }
 @media (prefers-reduced-motion: reduce) { .flash { display: none; } }
 p { margin: 0; }

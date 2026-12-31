@@ -4,6 +4,7 @@ import type { CustomLayerInterface } from 'maplibre-gl'
 import type { Course } from './course'
 import type { LngLat } from './geo'
 import { maplibregl } from './map'
+import { between, blend, onLight } from './light'
 import { City } from './city'
 import { buildCyclist } from './cyclist'
 import { Milestones } from './milestones'
@@ -46,8 +47,17 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
   cyclist.root.rotation.order = 'YXZ'
   cyclist.root.scale.setScalar(1.35) // a little larger than life, to read from the chase camera
   const sun = new DirectionalLight('#ffd0b0', 2.4)
-  sun.position.set(-3, 4, 1)
-  scene.add(cyclist.root, scenery.group, city.group, road.group, milestones.group, sun, new HemisphereLight('#b9b4ff', '#3a2a55', 2))
+  const sky = new HemisphereLight('#b9b4ff', '#3a2a55', 2)
+  const unlight = onLight((l) => {
+    sun.color.set(blend(l, ['#ffd0b0', '#fff4e0']))
+    sun.intensity = between(l, [2.4, 3.1])
+    // From behind the camera's side at dusk, or everything would be a silhouette
+    sun.position.fromArray(l.dusk > 0.5 ? [-3, 4, 1] : l.sun)
+    sky.color.set(blend(l, ['#b9b4ff', '#dcecff']))
+    sky.groundColor.set(blend(l, ['#3a2a55', '#8c9a70']))
+    sky.intensity = between(l, [2, 2.6])
+  })
+  scene.add(cyclist.root, scenery.group, city.group, road.group, milestones.group, sun, sky)
 
   return {
     id: 'rider',
@@ -101,6 +111,7 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
       city.dispose()
       road.dispose()
       milestones.dispose()
+      unlight()
       scene.traverse((o) => {
         if (o instanceof Mesh) {
           o.geometry.dispose()
