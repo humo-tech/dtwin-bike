@@ -15,7 +15,9 @@
   },
   "dependencies": {
     "@garmin/fitsdk": "^21.225.0",
+    "@mapbox/point-geometry": "1.1.0",
     "@mapbox/vector-tile": "^3.0.0",
+    "@maplibre/vt-pbf": "4.3.5",
     "earcut": "^3.3.0",
     "fflate": "^0.8.4",
     "maplibre-gl": "^6.23.1",

@@ -33,6 +33,7 @@ Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which
 
 MapLibre draws the terrain, ground, far roads, motorways, footpaths, water, labels and sky (style in `map.ts`). The ridden road, the streets within 150 m of it, buildings, trees, tunnels and rider are one Three.js scene inside a MapLibre custom layer (`riderLayer.ts`), sharing its WebGL context and depth buffer.
 
+- The map's own roads are cut out of its tiles along the course (`roadTiles.ts`, the `along://` protocol), and the coloured course line is not drawn on the ride page: both would show beside our road wherever it leaves the ground.
 - The scene is in metres centred on the rider: x east, y up, z south. The `follow` methods of `road`, `city` and `scenery` reposition their groups every frame.
 - The camera matrix is MapLibre's, so Three's frustum culling can't be relied on; hence `frustumCulled = false` on some meshes.
 - There are two height profiles. Physics, trainer grade and recordings use the smoothed `course`; anything on screen must use `road.heightAt(s)`, or it floats above or sinks into the road.

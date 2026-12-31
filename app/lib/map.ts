@@ -8,7 +8,8 @@ import type { FeatureCollection } from 'geojson'
 import { cumulative, type LngLat } from './geo'
 import { haze } from './haze'
 import { blend, DUSK, setLight, type Light, type Shades } from './light'
-import { gradeRuns, tunnelAt, type Course } from './course'
+import { tilesAlong } from './roadTiles'
+import { gradeRuns, type Course } from './course'
 
 maplibregl.setWorkerUrl(workerUrl)
 
@@ -193,10 +194,16 @@ function flat(): StyleSpecification {
   }
 }
 
-export function createMap(container: HTMLElement, options: Partial<maplibregl.MapOptions> = {}, plain = false) {
+/** For a ride along `course` the map leaves out the roads under it */
+export function createMap(container: HTMLElement, options: Partial<maplibregl.MapOptions> = {}, plain = false, course?: Course) {
+  const s = plain ? flat() : style()
+  if (course) {
+    maplibregl.addProtocol('along', tilesAlong(course))
+    s.sources.osm = { type: 'vector', url: 'along://planet' }
+  }
   return new maplibregl.Map({
     container,
-    style: plain ? flat() : style(),
+    style: s,
     maxPitch: 85,
     localIdeographFontFamily: "'Hiragino Sans', 'Noto Sans JP', sans-serif",
     attributionControl: {
@@ -236,26 +243,12 @@ export function setAir(map: maplibregl.Map, l: Light, near: number) {
   }
 }
 
-/** The parts of a run that aren't in a tunnel */
-function open(c: Course, r: { from: number; to: number; color: string }) {
-  const out: (typeof r)[] = []
-  for (let i = r.from; i < r.to; i++) {
-    if (tunnelAt(c, (i + 0.5) * c.step)) continue
-    const last = out.at(-1)
-    if (last?.to === i) last.to = i + 1
-    else out.push({ from: i, to: i + 1, color: r.color })
-  }
-  return out
-}
-
 /** Draws the course, coloured by slope, with a glow under it; undefined clears it */
-export function showCourse(map: maplibregl.Map, course: Course | undefined, hideTunnels = false) {
+export function showCourse(map: maplibregl.Map, course: Course | undefined) {
   const data: FeatureCollection = {
     type: 'FeatureCollection',
     features: course
-      ? gradeRuns(course)
-          .flatMap((r) => (hideTunnels ? open(course, r) : [r]))
-          .map((r) => ({
+      ? gradeRuns(course).map((r) => ({
           type: 'Feature',
           properties: { color: r.color },
           geometry: { type: 'LineString', coordinates: course.points.slice(r.from, r.to + 1) },

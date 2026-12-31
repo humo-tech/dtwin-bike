@@ -9,7 +9,7 @@ import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
 import { findLandmarks } from '~/lib/landmarks'
 import { blend, DAY, DUSK, lightNow, NIGHT, OUTSIDE } from '~/lib/light'
-import { createMap, maplibregl, setAir, showCourse, slimRoads } from '~/lib/map'
+import { createMap, maplibregl, setAir, slimRoads } from '~/lib/map'
 import { nextSpeed } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { riderLayer } from '~/lib/riderLayer'
@@ -426,11 +426,8 @@ onMounted(async () => {
   }
   route.value = found
   const c = found.course
-  map = createMap(el.value!, { center: c.points[0], zoom: 16, pitch: 70, interactive: false, centerClampedToGround: false, fadeDuration: 0 })
+  map = createMap(el.value!, { center: c.points[0], zoom: 16, pitch: 70, interactive: false, centerClampedToGround: false, fadeDuration: 0 }, false, c)
   map.once('load', () => {
-    showCourse(map!, c, true)
-    // The road itself is ours; the map's line only shows the way in the distance
-    map!.setPaintProperty('course-glow', 'line-opacity', 0.18)
     slimRoads(map!, c.points[0]![1])
     ready = true
     air()
