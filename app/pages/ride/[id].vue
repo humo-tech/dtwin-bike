@@ -17,7 +17,7 @@ const AUTOSAVE_MS = 15_000
 const CAMERAS = {
   chase: { label: '追走', back: 15, up: 5, ahead: 11 },
   drone: { label: 'ドローン', back: 90, up: 55, ahead: 25 },
-  rider: { label: '一人称', back: 0.5, up: 2.6, ahead: 26 },
+  rider: { label: '一人称', back: 0.5, up: 2.3, ahead: 26 },
 } as const
 type CameraName = keyof typeof CAMERAS
 
