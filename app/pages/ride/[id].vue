@@ -8,12 +8,13 @@ import { HeartRateMonitor, PowerMeter, Trainer, hasWebBluetooth, type TrainerDat
 import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
 import { findLandmarks } from '~/lib/landmarks'
-import { blend, DAY, DUSK, lightNow, OUTSIDE } from '~/lib/light'
+import { blend, DAY, DUSK, lightNow, NIGHT, OUTSIDE } from '~/lib/light'
 import { createMap, maplibregl, setAir, showCourse, slimRoads } from '~/lib/map'
 import { nextSpeed } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { riderLayer } from '~/lib/riderLayer'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
+import { lightAt } from '~/lib/sun'
 import { Voice } from '~/lib/voice'
 
 const SETTINGS_KEY = 'dtwin-bike:settings'
@@ -28,7 +29,7 @@ const CAMERAS = {
 /** The chase camera when speed is made the most of: low, and close behind */
 const CLOSE = { back: 8.5, up: 3.1, ahead: 12 }
 type CameraName = keyof typeof CAMERAS
-const SKIES = { dusk: { label: '夕方', light: DUSK }, day: { label: '昼', light: DAY } }
+const SKIES = { dusk: { label: '夕方', light: DUSK }, day: { label: '昼', light: DAY }, night: { label: '夜', light: NIGHT }, now: { label: '現在時刻', light: undefined } }
 
 const el = ref<HTMLDivElement>()
 const route = shallowRef<SavedRoute>()
@@ -397,10 +398,12 @@ watch(settings, (v) => localStorage.setItem(SETTINGS_KEY, JSON.stringify(v)))
 /** Light, haze and sky, as the settings have them */
 function air() {
   if (!ready) return
-  setAir(map!, (SKIES[settings.sky] ?? SKIES.dusk).light, rush.value)
+  const sky = SKIES[settings.sky] ?? SKIES.dusk
+  setAir(map!, sky.light ?? lightAt(new Date(), course.value!.points[0]!), rush.value)
   outside.value = blend(lightNow(), OUTSIDE)
 }
 watch([rush, () => settings.sky], air)
+const minute = setInterval(() => settings.sky === 'now' && air(), 60_000)
 
 onMounted(async () => {
   bluetooth.value = hasWebBluetooth()
@@ -442,6 +445,7 @@ const onVisible = () => {
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame)
+  clearInterval(minute)
   voice?.close()
   window.removeEventListener('keydown', onKey)
   document.removeEventListener('visibilitychange', onVisible)

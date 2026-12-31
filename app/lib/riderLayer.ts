@@ -49,13 +49,13 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
   const sun = new DirectionalLight('#ffd0b0', 2.4)
   const sky = new HemisphereLight('#b9b4ff', '#3a2a55', 2)
   const unlight = onLight((l) => {
-    sun.color.set(blend(l, ['#ffd0b0', '#fff4e0']))
-    sun.intensity = between(l, [2.4, 3.1])
+    sun.color.set(blend(l, ['#ffd0b0', '#fff4e0', '#a9b8ff']))
+    sun.intensity = between(l, [2.4, 3.1, 0.9])
     // From behind the camera's side at dusk, or everything would be a silhouette
-    sun.position.fromArray(l.dusk > 0.5 ? [-3, 4, 1] : l.sun)
-    sky.color.set(blend(l, ['#b9b4ff', '#dcecff']))
-    sky.groundColor.set(blend(l, ['#3a2a55', '#8c9a70']))
-    sky.intensity = between(l, [2, 2.6])
+    sun.position.set(-0.6, 0.8, 0.2).lerp(new Vector3(...l.sun).normalize(), l.day)
+    sky.color.set(blend(l, ['#b9b4ff', '#dcecff', '#7f8ccc']))
+    sky.groundColor.set(blend(l, ['#3a2a55', '#8c9a70', '#1c1a38']))
+    sky.intensity = between(l, [2, 2.6, 1.3])
   })
   scene.add(cyclist.root, scenery.group, city.group, road.group, milestones.group, sun, sky)
 

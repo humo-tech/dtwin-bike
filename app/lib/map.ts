@@ -7,7 +7,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { FeatureCollection } from 'geojson'
 import { cumulative, type LngLat } from './geo'
 import { haze } from './haze'
-import { blend, DUSK, setLight, type Light } from './light'
+import { blend, DUSK, setLight, type Light, type Shades } from './light'
 import { gradeRuns, tunnelAt, type Course } from './course'
 
 maplibregl.setWorkerUrl(workerUrl)
@@ -28,7 +28,7 @@ const road = (id: string, classes: string[], color: string, minzoom: number, ...
   paint: { 'line-color': color, 'line-width': byZoom(...width), 'line-opacity': ['match', ['get', 'brunnel'], 'tunnel', 0.35, 1] },
 })
 
-/** Every colour of the map, at dusk and by day */
+/** Every colour of the map: at dusk, by day, and by night where that isn't just darker */
 const COLOURS = {
   ground: ['#171b36', '#a9b98c'],
   wood: ['#12353c', '#4c8653'],
@@ -42,9 +42,9 @@ const COLOURS = {
   shore: ['#2fb4d8', '#eaf8fc'],
   river: ['#1f7aa8', '#5aaad6'],
   rail: ['#5f8f9c', '#7b838a'],
-  roadName: ['#c5c4ea', '#38425c'],
-  peak: ['#ffd3b0', '#5b3a20'],
-  place: ['#f1f0ff', '#1d2740'],
+  roadName: ['#c5c4ea', '#38425c', '#a6a8d0'],
+  peak: ['#ffd3b0', '#5b3a20', '#cfb09c'],
+  place: ['#f1f0ff', '#1d2740', '#cfd2f0'],
   halo: ['#12152e', '#ffffff'],
   path: ['#4a4f7c', '#b3a78c'],
   minor: ['#4d5488', '#9297a0'],
@@ -59,14 +59,14 @@ const COLOURS = {
   minorSlim: ['#30325a', '#7f838d'],
   secondarySlim: ['#363861', '#858993'],
   primarySlim: ['#3e3c68', '#8b8d96'],
-} satisfies Record<string, [dusk: string, day: string]>
+} satisfies Record<string, Shades>
 type Colours = Record<keyof typeof COLOURS, string>
-const coloursIn = (l: Light) => Object.fromEntries(Object.entries(COLOURS).map(([k, v]) => [k, blend(l, v as [string, string])])) as Colours
+const coloursIn = (l: Light) => Object.fromEntries(Object.entries(COLOURS).map(([k, v]) => [k, blend(l, v as Shades)])) as Colours
 
 const skyIn = (l: Light, near = 0) => ({
-  'sky-color': blend(l, ['#141a44', '#3f8ddd']),
-  'horizon-color': blend(l, ['#f0776c', '#cfe6f6']),
-  'fog-color': blend(l, ['#4a3566', '#bcd6e6']),
+  'sky-color': blend(l, ['#141a44', '#3f8ddd', '#050918']),
+  'horizon-color': blend(l, ['#f0776c', '#cfe6f6', '#27336b']),
+  'fog-color': blend(l, ['#4a3566', '#bcd6e6', '#121833']),
   'sky-horizon-blend': 0.75,
   'horizon-fog-blend': 0.7,
   'fog-ground-blend': Math.max(0.05, 0.55 - 0.4 * near),

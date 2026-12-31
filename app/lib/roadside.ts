@@ -255,8 +255,8 @@ export class Roadside {
   private unlight = onLight((l) => {
     this.material.glow.opacity = 0.13 * (1 - l.day)
     // Lit up at dusk; by day the sun does it
-    this.material.blades.emissiveIntensity = 0.55 * l.dusk
-    this.material.leaves.emissiveIntensity = 0.5 * l.dusk
+    this.material.blades.emissiveIntensity = 0.55 * (l.dusk + l.night * 0.6)
+    this.material.leaves.emissiveIntensity = 0.5 * (l.dusk + l.night * 0.5)
     this.material.glint.emissiveIntensity = 1.8 - 1.4 * l.day
   })
 
