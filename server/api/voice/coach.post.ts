@@ -1,9 +1,14 @@
 // One line from the coach: Gemini writes it from the ride, Google Cloud Text-to-Speech says it.
 // Only the numbers of the ride and names of places go out, never who is riding or coordinates.
 
-const MODEL = 'gemini-3.5-flash-lite'
+// The second stands in when the first is overloaded, as it is now and then; the bigger Flash
+// models are so more often. It retires on 2027-05-07, after which the first simply gets another go
+const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite']
 const MAX_BODY = 4000
 const TIMEOUT_MS = 10_000
+/** For one try, and for starting another: a line that comes late is dropped by the page */
+const WRITE_MS = 5000
+const RETRY_MS = 7000
 const SYSTEM = `あなたはロードバイクのコーチ。室内のスマートトレーナーで実在の道を走っている人に、耳元で短く声をかける。
 
 毎回、いまの出来事（cue）と走行状況（ride）が JSON で届く。cue について話す言葉だけを返す。
@@ -28,8 +33,27 @@ interface Answer {
   promptFeedback?: { blockReason?: string }
 }
 
+/** Gone in a moment, unlike a wrong key */
+class Busy extends Error {}
+
 async function write(body: string, key: string): Promise<string> {
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+  const from = Date.now()
+  let busy: Busy | undefined
+  for (const model of MODELS) {
+    if (Date.now() - from > RETRY_MS) break
+    try {
+      return await ask(model, body, key)
+    } catch (e) {
+      if (!busy && !(e instanceof Busy)) throw e
+      busy ??= e as Busy
+      console.warn(`Gemini: ${model} ${(e as Error).message}`)
+    }
+  }
+  throw busy!
+}
+
+async function ask(model: string, body: string, key: string): Promise<string> {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key },
     body: JSON.stringify({
@@ -38,12 +62,16 @@ async function write(body: string, key: string): Promise<string> {
       // The limit counts thinking too
       generationConfig: { maxOutputTokens: 1000, thinkingConfig: { thinkingLevel: 'MINIMAL' } },
     }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(WRITE_MS),
+  }).catch((e: Error) => {
+    throw new Busy(e.name === 'TimeoutError' ? 'took too long' : e.message)
   })
-  if (!res.ok) throw new Error(`answered ${res.status}`)
+  if (!res.ok) throw new (res.status === 429 || res.status >= 500 ? Busy : Error)(`answered ${res.status}`)
   const { candidates, promptFeedback } = (await res.json()) as Answer
   const said = candidates?.[0]
   const text = (said?.content?.parts ?? []).flatMap((p) => (p.text && !p.thought ? [p.text] : [])).join('').trim()
+    // Now and then it counts its characters, or tries again below
+    .split('\n')[0]!.replace(/[（(]\d+文?字[）)]/g, '').replace(/^「(.*)」$/, '$1').trim()
   if (said?.finishReason !== 'STOP' || !text) throw new Error(`no line (${promptFeedback?.blockReason ?? said?.finishReason})`)
   return text
 }
@@ -69,7 +97,7 @@ export default defineEventHandler(async (event) => {
 
   const text = await write(body, geminiApiKey).catch((e: Error) => {
     console.warn('Gemini:', e.message)
-    throw createError({ statusCode: 502, statusMessage: e.message.startsWith('answered') ? `Gemini ${e.message}` : 'Gemini could not write a line' })
+    throw createError({ statusCode: e instanceof Busy ? 503 : 502, statusMessage: e.message.startsWith('answered') ? `Gemini ${e.message}` : 'Gemini could not write a line' })
   })
   const audio = await speak(text, googleTtsApiKey, coachVoice).catch((e: Error) => {
     console.warn('Text-to-Speech:', e.message)

@@ -6,6 +6,8 @@ const STALE_MS = 12_000
 const GAP_MS = 15_000
 const WAIT_MS = 8000
 const LONGEST_MS = 20_000
+/** A line missed because the service was busy is no news; so many in a row are */
+const MISSES = 3
 
 export class Voice {
   onLine: (text: string) => void = () => {}
@@ -15,6 +17,7 @@ export class Voice {
   private quietAt = -Infinity
   private waiting?: { cue: Cue; ride: object; at: number }
   private recent: string[] = []
+  private missed = 0
   private stop = new AbortController()
 
   say(cue: Cue, ride: object) {
@@ -40,12 +43,16 @@ export class Voice {
         signal: this.stop.signal,
         retry: 0,
       })
+      this.missed = 0
       if (w.cue.kind !== 'finish' && performance.now() - asked > STALE_MS) return
       this.recent = [...this.recent, text].slice(-4)
       this.onLine(text)
       await this.play(audio)
     } catch (e) {
-      if (!this.stop.signal.aborted) this.onError((e as { statusMessage?: string }).statusMessage ?? (e as Error).message)
+      if (this.stop.signal.aborted) return
+      const { statusCode, statusMessage, message } = e as Error & { statusCode?: number; statusMessage?: string }
+      if (statusCode === 503 && ++this.missed < MISSES) console.warn('Coach:', statusMessage)
+      else this.onError(statusMessage ?? message)
     } finally {
       this.busy = false
       this.quietAt = performance.now()
