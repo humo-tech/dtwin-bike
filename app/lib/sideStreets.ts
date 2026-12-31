@@ -1,5 +1,6 @@
 // The streets round the ridden road, on the same ground, meeting it at its own height
 import { Group, InstancedMesh, Mesh, type BufferGeometry, type Material, type Matrix4 } from 'three'
+import { buildBridge, type BridgeParts } from './bridge'
 import { KINDS, NO_MOUTH, atAlong, hull, mouthAt, mouthFrom, nearestOn, type Line, type Mouth, type Node, type XY } from './crossroads'
 import { sampleElevation } from './dem'
 import type { LngLat } from './geo'
@@ -72,10 +73,11 @@ export function overCliff(height: number[], s: number[]): boolean[] {
 export interface SideStreets {
   /** Asphalt by kind, smallest first; the corners come before them all */
   layers: (BufferGeometry | undefined)[]
+  bridge: BridgeParts
 }
 
 export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spine, lngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<SideStreets | undefined> {
-  const drawn: { line: Line; spots: Spot[]; mouths: Mouth[]; height: number[]; low: [number, number][] }[] = []
+  const drawn: { line: Line; spots: Spot[]; mouths: Mouth[]; height: number[]; low: [number, number][]; ground: number[] }[] = []
   let since = performance.now()
   const breathe = async () => {
     if (performance.now() - since < 5) return
@@ -105,7 +107,7 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
       const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
       return mouthAt(n, s, [(b[0] - a[0]) / l, (b[1] - a[1]) / l], line.profile.kind) ?? []
     })
-    drawn.push({ line, spots, mouths, height: [], low: [] })
+    drawn.push({ line, spots, mouths, height: [], low: [], ground: [] })
     await breathe()
     if (stopped()) return
   }
@@ -127,6 +129,7 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
       const [l, m, r] = [ground[at]!, ground[at + 1]!, ground[at + 2]!]
       tops.push(Math.max(l, m, r))
       w.low.push([l, r])
+      w.ground.push(m)
     }
     const last = tops.length - 1
     const end = w.spots[last]!.s
@@ -178,7 +181,8 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
   }
 
   const ribbons = Array.from({ length: KINDS.length }, () => new Ribbon())
-  for (const { line, spots, mouths, height, low } of drawn) {
+  const bridge: BridgeParts = { posts: [], piers: [] }
+  for (const { line, spots, mouths, height, low, ground: under } of drawn) {
     const half = line.profile.width / 2
     const kind = KINDS.indexOf(line.profile.kind)
     const ribbon = ribbons[kind]!
@@ -204,6 +208,11 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
       const deep = (i: number) => (line.brunnel ? 0.9 : height[i]! - low[i]![side < 0 ? 0 : 1]! + 0.3)
       ribbon.strip(0, last, (i) => ({ a: pos(i, side * half, 0), b: pos(i, side * half, -deep(i)), ua: 0, ub: deep(i), n: [side * spots[i]!.h[1], 0, side * spots[i]!.h[0]] }), look, PART.side, reach)
     }
+    if (line.brunnel === 'bridge') {
+      const rows = spots.flatMap((q, i) => (reach(i) ? [{ i, s: q.s, half, heading: q.h, drop: height[i]! - under[i]!, at: (x: number, y: number) => pos(i, x, y) }] : []))
+      // Only if it's in one piece
+      if (rows.length && rows.at(-1)!.i - rows[0]!.i === rows.length - 1) buildBridge(ribbon, rows, (k) => look(rows[k]!.i), bridge, () => false)
+    }
     await breathe()
     if (stopped()) return
   }
@@ -221,7 +230,7 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
     }
     corners.fan(ring.map((p): Vec3 => [p[0], y(p), -p[1]]), { s: 0, half: 3, kind: 1, lit: 0, slope: [0.5, 0.5, 0.5], mouth: [-NO_MOUTH, 1, 0, 0] }, PART.street)
   })
-  return { layers: ribbons.map((r) => r.geometry()) }
+  return { layers: ribbons.map((r) => r.geometry()), bridge }
 }
 
 export function instanced(geometry: BufferGeometry, material: Material, at: Matrix4[]) {

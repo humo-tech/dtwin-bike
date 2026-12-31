@@ -1,8 +1,8 @@
 // The course as a road, in Three.js: built a stretch at a time ahead of the rider, on the same
 // ground the map shows
-import { Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
+import { BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { DECK, runsOf } from './bridge'
+import { DECK, buildBridge, runsOf, type BridgeParts } from './bridge'
 import { gradeColor, tunnelAt, valueAt, type Course } from './course'
 import { KINDS, findNodes, mouthAt, mouthFrom, nearestOn, type Line, type Node } from './crossroads'
 import { sampleElevation } from './dem'
@@ -49,6 +49,8 @@ export class Road {
   private post = new CylinderGeometry(0.045, 0.045, 0.8, 6).translate(0, 0.4, 0)
   private dark = new MeshStandardMaterial({ color: '#4b4870', roughness: 0.6 })
   private bulb = new MeshStandardMaterial({ color: '#ffe0b0', emissive: '#ffc070', emissiveIntensity: 2.5 })
+  private box = new BoxGeometry(1, 1, 1)
+  private concrete = new MeshStandardMaterial({ color: '#77738f', roughness: 0.95 })
   private reflector = new MeshStandardMaterial({ color: '#ffb27a', emissive: '#ff8a4c', emissiveIntensity: 1.6 })
 
   constructor(private course: Course, private loop: boolean) {
@@ -206,14 +208,22 @@ export class Road {
         return { a: pos(i, w(i), 0), b: pos(i, w(i), -deep), ua: 0, ub: deep, n: out(i) }
       }, look, PART.side, (i) => !inside[i])
       const rail = (i: number) => {
-        if (inside[i] || open(i, side) || profiles[i]!.kind === 'path') return false
+        if (inside[i] || bridge[i] || open(i, side) || profiles[i]!.kind === 'path') return false
         for (let k = -3; k <= 3; k++) if (drop(Math.max(0, Math.min(rows.length - 1, i + k)), side) > 1.4) return true
         return false
       }
       ribbon.strip(PAD, last, (i) => ({ a: pos(i, w(i), 0.72), b: pos(i, w(i), 0.4), ua: 0, ub: 0.32, n: out(i) }), look, PART.rail, rail)
     }
+    const parts: BridgeParts = { posts: [], piers: [] }
+    for (const [a, b] of bridges) {
+      const from = Math.max(a, PAD)
+      const on = rows.slice(from, Math.min(b, last) + 1).map((r, k) => ({ s: r.s, heading: r.h, half: widths[from + k]! / 2, drop: drop(from + k), at: (x: number, y: number) => pos(from + k, x, y) }))
+      buildBridge(ribbon, on, (k) => look(from + k), parts, (k) => mouth[from + k]![0] < 0)
+    }
+
     const group = new Group()
     group.add(new Mesh(ribbon.geometry(), this.material))
+    this.addBridge(group, parts)
 
     // Lamps down the left, where the shader lights the road; reflectors down both sides
     const lamps: Matrix4[] = []
@@ -267,9 +277,14 @@ export class Road {
     const side = await buildSideStreets(lines, nodes, spine, ([e, n]) => offset(anchor, e, n), () => !!st.dropped)
     if (!side || st.dropped) return
     const around = sideGroup(side, this.sideMaterials)
+    this.addBridge(around, side.bridge)
     around.name = 'outside'
     around.traverse((o) => (o.frustumCulled = false))
     group.add(around)
+  }
+
+  private addBridge(group: Group, { posts, piers }: BridgeParts) {
+    for (const [material, at] of [[this.dark, posts], [this.concrete, piers]] as const) if (at.length) group.add(instanced(this.box, material, at))
   }
 
   /** Whether one of the streets round about runs here, so nothing is planted on it */
@@ -298,6 +313,6 @@ export class Road {
   dispose() {
     for (const st of this.stretches.values()) this.drop(st)
     this.stretches.clear()
-    for (const o of [this.material, ...this.sideMaterials, this.pole, this.head, this.post, this.dark, this.bulb, this.reflector, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
+    for (const o of [this.material, ...this.sideMaterials, this.box, this.concrete, this.pole, this.head, this.post, this.dark, this.bulb, this.reflector, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
   }
 }

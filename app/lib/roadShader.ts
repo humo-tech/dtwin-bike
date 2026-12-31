@@ -66,7 +66,10 @@ void main() {
   vec3 glow = vec3(0.0);
   float outside = 1.0 - smoothstep(1.0, 2.0, vKind.z);
 
-  if (vKind.w > 1.5) {
+  if (vKind.w > 2.5) {
+    base = vec3(0.55, 0.56, 0.68); // a bridge's handrail, lit along its top
+    glow = vec3(0.10, 0.55, 0.52) * smoothstep(0.5, 1.0, n.y) * (1.0 - smoothstep(1.0, 2.0, vKind.z));
+  } else if (vKind.w > 1.5) {
     base = vec3(0.62, 0.62, 0.70); // guard rail
   } else if (vKind.w > 0.5) {
     // The bank or the bridge's side: concrete in blocks
