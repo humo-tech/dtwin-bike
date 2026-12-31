@@ -2,7 +2,7 @@
 import { BufferGeometry, Float32BufferAttribute } from 'three'
 
 export type Vec3 = [number, number, number]
-export const PART = { top: 0, side: 1, rail: 2, handrail: 3, street: 0.25 }
+export const PART = { top: 0, side: 1, rail: 2, handrail: 3, pavement: 4, wall: 5, street: 0.25 }
 
 export interface Edge {
   a: Vec3

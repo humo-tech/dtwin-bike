@@ -43,7 +43,9 @@ const sending = ref(false)
 const flash = ref(0)
 const demoPower = ref(180)
 const camera = ref<CameraName>('chase')
-const settings = reactive({ rider: 70, bike: 9, difficulty: 100, rush: 0 })
+const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70 })
+/** 1 at the usual 70% */
+const rush = computed(() => settings.thrill / 70)
 const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: undefined as number | undefined, speed: 0, grade: 0, s: 0, odo: 0, time: 0, lap: 1 })
 
 let map: maplibregl.Map | undefined
@@ -303,9 +305,9 @@ function start(c: Course) {
     // No room for a drone in a tunnel: it comes down behind the rider on the way in
     const bore = c.tunnels?.find(([a, b]) => s > a - Math.max(50, v * 5) && s < b + 12)
     const view = bore && camera.value === 'drone' ? 'chase' : camera.value
-    const rush = settings.rush / 100
+    const much = rush.value
     const want: { back: number; up: number; ahead: number } = { ...CAMERAS[view] }
-    if (view === 'chase') for (const k of ['back', 'up', 'ahead'] as const) want[k] += (CLOSE[k] - want[k]) * rush
+    if (view === 'chase') for (const k of ['back', 'up', 'ahead'] as const) want[k] = Math.max(k === 'back' ? 6.5 : k === 'up' ? 2.6 : 0, want[k] + (CLOSE[k] - want[k]) * much)
     if (bore && view === 'chase') Object.assign(want, { back: Math.min(9, want.back), up: 2.7 })
     const k = soft(2.5)
     cam = { back: cam.back + (want.back - cam.back) * k, up: cam.up + (want.up - cam.up) * k, ahead: cam.ahead + (want.ahead - cam.ahead) * k }
@@ -331,11 +333,11 @@ function start(c: Course) {
     const near = (p: [number, number], y: number): [number, number, number] => [(p[0] - at[0]) * 111_195 * Math.cos((at[1] * Math.PI) / 180), y - ground!, -(p[1] - at[1]) * 111_195]
     // The faster, the wider: what's beside the road goes by quicker
     const pace = Math.min(1, v / 15)
-    const still = calm || view === 'drone' ? 0 : rush
+    const still = calm || view === 'drone' ? 0 : much
     fov += (FOV + 20 * still * pace - fov) * soft(1.5)
     map!.setVerticalFieldOfView(fov)
     const roll = -lean * 0.3 * still
-    layer.state = { visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, roll, speed: v, gone: hud.odo, rush: calm || !running.value ? 0 : rush, crank, wheel }
+    layer.state = { visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, roll, crank, wheel }
     map!.jumpTo({ ...map!.calculateCameraOptionsFromTo(new maplibregl.LngLat(...from), eye, new maplibregl.LngLat(...target), sight), roll: (roll * 180) / Math.PI })
     map!.triggerRepaint()
 
@@ -359,7 +361,7 @@ function toggle() {
 }
 
 watch(settings, (v) => localStorage.setItem(SETTINGS_KEY, JSON.stringify(v)))
-watch(() => settings.rush, (v) => map?.isStyleLoaded() && setHaze(map, v / 100))
+watch(rush, (v) => map?.isStyleLoaded() && setHaze(map, v))
 
 onMounted(async () => {
   bluetooth.value = hasWebBluetooth()
@@ -387,7 +389,7 @@ onMounted(async () => {
     // The road itself is ours; the map's line only shows the way in the distance
     map!.setPaintProperty('course-glow', 'line-opacity', 0.18)
     slimRoads(map!, c.points[0]![1])
-    setHaze(map!, settings.rush / 100)
+    setHaze(map!, rush.value)
     start(c)
   })
   intervals.value = await $fetch('/api/intervals/status').then((r) => r.configured, () => false)
@@ -459,7 +461,7 @@ onBeforeUnmount(() => {
           <label>体重 <input v-model.number="settings.rider" type="number" min="30" max="200" /> kg</label>
           <label>バイク <input v-model.number="settings.bike" type="number" min="4" max="40" /> kg</label>
           <label>勾配の再現度 {{ settings.difficulty }}%<input v-model.number="settings.difficulty" type="range" min="0" max="100" step="10" /></label>
-          <label>疾走感 {{ settings.rush }}%<input v-model.number="settings.rush" type="range" min="0" max="100" step="10" /></label>
+          <label>疾走感 {{ settings.thrill }}%<input v-model.number="settings.thrill" type="range" min="0" max="100" step="10" /></label>
         </details>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </div>

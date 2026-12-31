@@ -29,7 +29,7 @@ pnpm test && pnpm typecheck
 
 ## 街並み
 
-ライド中の建物は、OpenStreetMap の形と高さから Three.js で組み立てる（`app/lib/city.ts`、`cityMesh.ts`、`cityShader.ts`）。窓明かり・店先・看板・瓦屋根は形と高さから決めた想像で、実在の店や外観ではない。走る道も Three.js で、幅と車線は OSM の道路種別から決め、路肩・ガードレール・街灯を付ける（`road.ts`、`roadPath.ts`、`roadShader.ts`）。橋には欄干と橋脚が付く（`bridge.ts`）。コースから 150 m 以内の道と交差点も Three.js（`crossroads.ts`、`sideStreets.ts`）で、横断歩道と停止線は道の種別から決めた想像。路肩の光るラインは勾配の色。トンネルは内部も描く（`tunnel.ts`。MapLibre のカメラは地中に入れないので、中では Three.js だけで画面を描く）。遠くの道・高速道路・歩道・地形・水面・地名は MapLibre が描く。木は OSM の森林の中に立つ（`scenery.ts`）。
+ライド中の建物は、OpenStreetMap の形と高さから Three.js で組み立てる（`app/lib/city.ts`、`cityMesh.ts`、`cityShader.ts`）。窓明かり・店先・看板・瓦屋根は形と高さから決めた想像で、実在の店や外観ではない。走る道も Three.js で、幅と車線は OSM の道路種別から決め、路肩・ガードレール・街灯を付ける（`road.ts`、`roadPath.ts`、`roadShader.ts`）。橋には欄干と橋脚が付く（`bridge.ts`）。コースから 150 m 以内の道と交差点も Three.js（`crossroads.ts`、`sideStreets.ts`）で、横断歩道と停止線は道の種別から決めた想像。路肩の光るラインは勾配の色。トンネルは内部も描く（`tunnel.ts`。MapLibre のカメラは地中に入れないので、中では Three.js だけで画面を描く）。遠くの道・高速道路・歩道・地形・水面・地名は MapLibre が描く。木は OSM の森林の中に立つ（`scenery.ts`）。道ばたのもの（`roadside.ts`）も想像で、建物が並ぶところには歩道・植え込み・電柱と電線・自販機、それ以外には草花・デリネーター・石垣を置く。
 
 ## Garmin 連携（2026 年 12 月時点）
 

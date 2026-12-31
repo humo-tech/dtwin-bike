@@ -183,10 +183,10 @@ export function slimRoads(map: maplibregl.Map, lat: number) {
   }
 }
 
-/** How near the haze comes, 0 to 1 */
+/** How near the haze comes: 0 for hardly, 1 for a few hundred metres, and beyond */
 export function setHaze(map: maplibregl.Map, near: number) {
-  haze.value = 1900 - 1250 * near
-  map.setSky({ ...SKY, 'fog-ground-blend': 0.55 - 0.4 * near })
+  haze.value = 1900 * 0.34 ** near
+  map.setSky({ ...SKY, 'fog-ground-blend': Math.max(0.05, 0.55 - 0.4 * near) })
 }
 
 /** The parts of a run that aren't in a tunnel */

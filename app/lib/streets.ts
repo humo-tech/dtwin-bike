@@ -4,7 +4,7 @@ import type { Course, Span } from './course'
 import { makeLine, type Line, type XY } from './crossroads'
 import { direction, offset, type LngLat } from './geo'
 import { profileOf, type Profile } from './roadPath'
-import { N, vectorTile } from './tiles'
+import { N, tilesRound, vectorTile } from './tiles'
 
 const LAT_M = 111_195
 const REACH = 12
@@ -33,14 +33,10 @@ interface Way extends Line {
 /** The lines of the streets within `margin` metres of the box round these points */
 export async function linesAround(points: LngLat[], toLocal: (p: LngLat) => XY, margin: number): Promise<Way[]> {
   const spread = margin > 20 ? points.flatMap((p) => [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([e, n]) => offset(p, e! * margin, n! * margin))) : points
-  const keys = new Set(
-    spread.map(([lng, lat]) => `${Math.floor(((lng + 180) / 360) * N)}/${Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * N)}`),
-  )
   const local = points.map(toLocal)
   const box = [0, 1].map((k) => [Math.min(...local.map((p) => p[k]!)) - margin, Math.max(...local.map((p) => p[k]!)) + margin] as const)
   const out: Way[] = []
-  for (const key of keys) {
-    const [x, y] = key.split('/').map(Number) as [number, number]
+  for (const [x, y] of tilesRound(spread)) {
     const layer = (await vectorTile(x, y)).layers.transportation
     if (!layer) continue
     const lngLat = (px: number, py: number): LngLat => [

@@ -6,6 +6,10 @@ export const Z = 14
 export const N = 2 ** Z
 const KEEP = 40
 
+/** The tiles these points are in */
+export const tilesRound = (points: [number, number][]): [number, number][] =>
+  [...new Set(points.map(([lng, lat]) => `${Math.floor(((lng + 180) / 360) * N)}/${Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * N)}`))].map((k) => k.split('/').map(Number) as [number, number])
+
 let template: Promise<string> | undefined
 const cache = new Map<string, Promise<VectorTile>>()
 

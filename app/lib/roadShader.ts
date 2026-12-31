@@ -7,7 +7,7 @@ export const LAMP_GAP = 32
 
 const vertexShader = /* glsl */ `
 attribute vec2 aRoad;  // metres right of the middle, and along the course (on a side: metres down)
-attribute vec4 aKind;  // half width, kind (0 path, 1 lane, 2 street, 3 main), lit, part (0 top, 0.25 another street's, 1 side, 2 rail, 3 handrail)
+attribute vec4 aKind;  // half width, kind (0 path, 1 lane, 2 street, 3 main), lit, part (0 top, 0.25 another street's, 1 side, 2 rail, 3 handrail, 4 pavement, 5 stone wall)
 attribute vec4 aMouth; // metres to the nearest junction's edge, 1 if it's ahead, what to paint, the side it opens on
 attribute vec3 aSlope; // the slope's colour
 varying vec2 vRoad;
@@ -68,7 +68,42 @@ void main() {
   vec3 glow = vec3(0.0);
   float outside = 1.0 - smoothstep(1.0, 2.0, vKind.z);
 
-  if (vKind.w > 2.5) {
+  if (vKind.w > 4.5) {
+    // A wall of rough stones, moss in the joints
+    vec2 c = vec2(s / 0.62, x / 0.44);
+    c.x += 0.5 * mod(floor(c.y), 2.0) + 0.25 * noise(vRoad * vec2(2.1, 1.3));
+    c.y += 0.22 * noise(vRoad.yx * vec2(1.7, 2.3));
+    vec2 f = abs(fract(c) - 0.5) * 2.0;
+    float near = 1.0 - smoothstep(0.05, 0.25, max(px.x, px.y));
+    float joint = smoothstep(0.74, 0.96, max(f.x, f.y) + 0.12 * noise(vRoad * 9.0)) * near;
+    vec3 stone = vec3(0.30, 0.28, 0.36) * (0.62 + 0.7 * hash(floor(c))) * (0.85 + 0.3 * noise(vRoad * 6.0));
+    base = mix(stone * (1.15 - 0.35 * dot(f, f) * 0.5), vec3(0.08, 0.14, 0.12), joint);
+    base = mix(base, vec3(0.12, 0.24, 0.17), 0.55 * smoothstep(0.55, 0.8, noise(vRoad * vec2(0.9, 0.5))));
+  } else if (vKind.w > 3.5) {
+    // x is metres from the road's edge, halfW the whole width
+    float near = 1.0 - smoothstep(0.02, 0.08, max(px.x, px.y));
+    if (kind > 1.5) {
+      vec2 c = vec2(s / 0.24, x / 0.12);
+      c.x += 0.5 * mod(floor(c.y), 2.0);
+      float tone = hash(floor(c));
+      float seam = band(fract(c.x), 0.05, 0.95, px.y / 0.24) * band(fract(c.y), 0.08, 0.92, px.x / 0.12);
+      base = mix(vec3(0.27, 0.235, 0.29), mix(vec3(0.22, 0.19, 0.25), vec3(0.34, 0.27, 0.30), tone) * (0.6 + 0.4 * seam), near);
+      // The yellow line of bumps for those who can't see it
+      float guide = band(x, halfW * 0.66 - 0.15, halfW * 0.66 + 0.15, px.x) * step(1.6, halfW);
+      vec2 bump = fract(vec2(s, x - halfW * 0.66) / 0.075) - 0.5;
+      base = mix(base, vec3(0.72, 0.50, 0.12) * (1.0 - 0.3 * near * smoothstep(0.2, 0.35, length(bump))), guide * 0.9);
+      base = mix(base, vec3(0.46, 0.45, 0.54) * (1.0 - 0.4 * (1.0 - band(fract(s / 0.6), 0.02, 0.98, px.y))), 1.0 - smoothstep(0.17, 0.19, x));
+    } else {
+      // A gutter of concrete lids, then whatever is left before the walls
+      float gutter = 1.0 - smoothstep(0.44, 0.46, x);
+      vec3 lid = vec3(0.36, 0.35, 0.42) * (0.8 + 0.3 * hash(vec2(floor(s / 0.5), 3.0))) * (0.55 + 0.45 * band(fract(s / 0.5), 0.03, 0.97, px.y / 0.5));
+      float grate = step(fract(s / 10.0), 0.05) * band(x, 0.06, 0.38, px.x) * step(0.5, fract(s / 0.05)) * near;
+      lid = mix(lid, vec3(0.03), grate);
+      base = mix(vec3(0.17, 0.165, 0.21) * (0.75 + 0.5 * noise(vRoad * vec2(1.3, 0.6))), lid, gutter);
+    }
+    float away = (fract(s / ${LAMP_GAP.toFixed(1)}) - 0.5) * ${LAMP_GAP.toFixed(1)};
+    glow += min(vKind.z, 1.0) * base * vec3(1.0, 0.70, 0.42) * 2.2 * exp(-away * away / 50.0);
+  } else if (vKind.w > 2.5) {
     base = vec3(0.55, 0.56, 0.68); // a bridge's handrail, lit along its top
     glow = vec3(0.10, 0.55, 0.52) * smoothstep(0.5, 1.0, n.y) * (1.0 - smoothstep(1.0, 2.0, vKind.z));
   } else if (vKind.w > 1.5) {

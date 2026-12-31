@@ -1,6 +1,6 @@
 // The course as a road, in Three.js: built a stretch at a time ahead of the rider, on the same
 // ground the map shows
-import { BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
+import { BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, LineSegments, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DECK, buildBridge, runsOf, type BridgeParts } from './bridge'
 import { gradeColor, tunnelAt, valueAt, type Course } from './course'
@@ -9,6 +9,7 @@ import { sampleElevation } from './dem'
 import { offset, type LngLat } from './geo'
 import { EASE, ROW, pathAt, pathHeading, roadHeights, type Profile } from './roadPath'
 import { PART, Ribbon, type Look, type Vec3 } from './ribbon'
+import { Roadside, type VergeRow } from './roadside'
 import { LAMP_GAP, roadMaterial } from './roadShader'
 import { SIDE_REACH, buildSideStreets, instanced, nearestRow, sideGroup, type Spine } from './sideStreets'
 import { linesAround, localTo, segmentsOf, streetAt } from './streets'
@@ -46,12 +47,11 @@ export class Road {
     new CylinderGeometry(0.035, 0.035, 1.7, 6).rotateZ(Math.PI / 2).translate(0.8, 5.55, 0),
   ])
   private head = new SphereGeometry(0.2, 12, 8).scale(1.7, 0.55, 0.9).translate(1.6, 5.48, 0)
-  private post = new CylinderGeometry(0.045, 0.045, 0.8, 6).translate(0, 0.4, 0)
+  private roadside = new Roadside()
   private dark = new MeshStandardMaterial({ color: '#4b4870', roughness: 0.6 })
   private bulb = new MeshStandardMaterial({ color: '#ffe0b0', emissive: '#ffc070', emissiveIntensity: 2.5 })
   private box = new BoxGeometry(1, 1, 1)
   private concrete = new MeshStandardMaterial({ color: '#77738f', roughness: 0.95 })
-  private reflector = new MeshStandardMaterial({ color: '#ffb27a', emissive: '#ff8a4c', emissiveIntensity: 1.6 })
 
   constructor(private course: Course, private loop: boolean) {
     this.material = roadMaterial(course.length)
@@ -98,7 +98,7 @@ export class Road {
     st.dropped = true
     st.group?.traverse((o) => {
       if (o instanceof InstancedMesh) o.dispose()
-      else if (o instanceof Mesh) o.geometry.dispose()
+      else if (o instanceof Mesh || o instanceof LineSegments) o.geometry.dispose()
     })
     if (st.group) this.group.remove(st.group)
   }
@@ -225,9 +225,8 @@ export class Road {
     group.add(new Mesh(ribbon.geometry(), this.material))
     this.addBridge(group, parts)
 
-    // Lamps down the left, where the shader lights the road; reflectors down both sides
+    // Lamps down the left, where the shader lights the road
     const lamps: Matrix4[] = []
-    const posts: Matrix4[] = []
     const up = new Vector3(0, 1, 0)
     const stand = (i: number, m: number) => {
       const [x, z] = local(right(i, m))
@@ -237,9 +236,8 @@ export class Road {
       if (inside[i] || mouth[i]![0] < 0) continue
       const row = from + i
       if (row % (LAMP_GAP / ROW) === LAMP_GAP / ROW / 2 && lit[i]) lamps.push(stand(i, -widths[i]! / 2 - (bridge[i] ? 0.15 : 0.35)))
-      if (row % 10 === 0 && !bridge[i]) posts.push(stand(i, -widths[i]! / 2 - 0.2), stand(i, widths[i]! / 2 + 0.2))
     }
-    for (const [geometry, material, at] of [[this.pole, this.dark, lamps], [this.head, this.bulb, lamps], [this.post, this.reflector, posts]] as const) {
+    for (const [geometry, material, at] of [[this.pole, this.dark, lamps], [this.head, this.bulb, lamps]] as const) {
       if (!at.length) continue
       const mesh = instanced(geometry, material, at)
       mesh.name = 'outside'
@@ -269,18 +267,32 @@ export class Road {
     st.group = group
     st.lines = lines
     this.group.add(group)
-    this.sideQueue = this.sideQueue.then(() => this.surround(st, group, lines, nodes, spine)).catch((e) => console.warn('Side streets failed to load', e))
+    const verge = rows.map((r, i): VergeRow => ({
+      row: from + i, at: spine.at[i]!, heading: r.h, half: spine.half[i]!, kind: KINDS.indexOf(profiles[i]!.kind), height: heights[i]!,
+      off: inside[i]! || bridge[i]!, open: [open(i, -1), open(i, 1)], gap: mouth[i]![0],
+    }))
+    const furnish = () => this.roadside.build(verge, PAD, last, lines, look, this.sideMaterials[0]!, local, ([e, n]) => offset(anchor, e, n), () => !!st.dropped)
+    this.sideQueue = this.sideQueue.then(async () => {
+      this.beside(st, await furnish())
+      await this.surround(st, lines, nodes, spine)
+    }).catch((e) => console.warn('Roadside failed to load', e))
   }
 
-  private async surround(st: Stretch, group: Group, lines: Line[], nodes: Node[], spine: Spine) {
+  private async surround(st: Stretch, lines: Line[], nodes: Node[], spine: Spine) {
     const anchor = st.anchor!
     const side = await buildSideStreets(lines, nodes, spine, ([e, n]) => offset(anchor, e, n), () => !!st.dropped)
     if (!side || st.dropped) return
     const around = sideGroup(side, this.sideMaterials)
     this.addBridge(around, side.bridge)
+    this.beside(st, around)
+  }
+
+  /** Adds what the inside of a tunnel has no need of */
+  private beside(st: Stretch, around: Group | undefined) {
+    if (!around || !st.group || st.dropped) return
     around.name = 'outside'
     around.traverse((o) => (o.frustumCulled = false))
-    group.add(around)
+    st.group.add(around)
   }
 
   private addBridge(group: Group, { posts, piers }: BridgeParts) {
@@ -313,6 +325,6 @@ export class Road {
   dispose() {
     for (const st of this.stretches.values()) this.drop(st)
     this.stretches.clear()
-    for (const o of [this.material, ...this.sideMaterials, this.box, this.concrete, this.pole, this.head, this.post, this.dark, this.bulb, this.reflector, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
+    for (const o of [this.material, ...this.sideMaterials, this.box, this.concrete, this.pole, this.head, this.dark, this.bulb, this.roadside, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
   }
 }
