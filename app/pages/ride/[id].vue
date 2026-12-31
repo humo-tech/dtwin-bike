@@ -529,15 +529,13 @@ p { margin: 0; }
 details label { display: block; margin-top: 8px; }
 details input[type='number'] { width: 70px; }
 details input[type='range'] { width: 100%; }
-.corner { position: absolute; top: 14px; right: 14px; }
+/* Just above the profile: both say where you are */
+.corner { position: absolute; right: 14px; bottom: 138px; }
 .bottom { position: absolute; left: 14px; right: 14px; bottom: 34px; padding: 8px; --profile-h: 76px; }
 /* What the coach is saying, for when it can't be heard */
-.line { position: absolute; bottom: 146px; left: 50%; transform: translateX(-50%); max-width: min(620px, 90vw); padding: 8px 18px; font-size: 17px; }
+.line { position: absolute; bottom: 146px; left: 50%; transform: translateX(-50%); max-width: min(620px, 100vw - 456px); padding: 8px 18px; font-size: 17px; }
 .center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 22px 28px; display: grid; gap: 14px; }
 .center h2 { margin: 0; }
-@media (max-width: 1060px) {
-  .corner { top: 120px; }
-}
 @media (max-width: 900px) {
   .stats { gap: 12px; padding: 8px 12px; }
   .stats b { font-size: 18px; }
