@@ -9,6 +9,7 @@ import type { LngLat } from './geo'
 import { PART, Ribbon, type Look, type Vec3 } from './ribbon'
 import { instanced } from './sideStreets'
 import { N, tilesRound, vectorTile } from './tiles'
+import { patchAt, pick, type Plant } from './verge'
 
 const SIDES = [-1, 1] as const
 type Side = (typeof SIDES)[number]
@@ -165,6 +166,36 @@ const white = (g: BufferGeometry, color: string) => {
   return g.index ? g.toNonIndexed() : g
 }
 
+const merged = (parts: BufferGeometry[]) =>
+  mergeGeometries(parts.map((g) => {
+    g.deleteAttribute('uv')
+    return g
+  }))
+
+/** Three canes and their leaves */
+const bamboo = () =>
+  merged([0, 1, 2].flatMap((i) => {
+    const [x, z] = [Math.cos(i * 2.2) * 0.45, Math.sin(i * 2.2) * 0.45]
+    const h = 6.2 + chance(i, 91) * 2
+    return [
+      white(new CylinderGeometry(0.035, 0.055, h, 6).translate(x, h / 2, z), i % 2 ? '#7fa65a' : '#5f8f55'),
+...Array.from({ length: 13 }, (_, j) => {
+        // Sprays of narrow leaves, drooping, thickest two thirds up
+        const t = 0.36 + (j / 12) * 0.68
+        const a = j * 2.4 + i * 1.1
+        const out = 0.2 + Math.sin(Math.min(1, (t - 0.3) * 1.35) * Math.PI) * 0.6
+        return white(new IcosahedronGeometry(1, 0).scale(0.62, 0.085, 0.2).rotateZ(-0.45).rotateY(-a).translate(x + Math.cos(a) * out, h * t, z + Math.sin(a) * out), ['#3f8a58', '#6fb56a', '#8fc872'][j % 3]!)
+      }),
+    ]
+  }))
+
+const sunflower = () => {
+  const petals = Array.from({ length: 10 }, (_, i) => white(new PlaneGeometry(0.1, 0.17).translate(0, 0.17, 0).rotateZ((i * Math.PI) / 5), '#ffc21f'))
+  const head = merged([...petals, white(new CylinderGeometry(0.11, 0.11, 0.04, 10).rotateX(Math.PI / 2), '#5a3218')]).rotateX(-0.25).translate(0, 1.02, 0.05)
+  const leaves = [0.35, 0.6].map((y, i) => white(new PlaneGeometry(0.34, 0.14).rotateX(-1.1).translate(i ? 0.18 : -0.18, y, 0), '#3f8f58'))
+  return merged([head, white(new CylinderGeometry(0.018, 0.025, 1, 5).translate(0, 0.5, 0), '#3b7f4c'), ...leaves])
+}
+
 export class Roadside {
   private front = vendingFront()
   private light = pool()
@@ -178,6 +209,20 @@ export class Roadside {
         return g
       }),
     ]),
+    sasa: tuft(9, 0.6, 0.085, '#1c5140', '#a5cf86'),
+    fern: tuft(12, 1.05, 0.075, '#1d4a34', '#74b86a'),
+    cosmos: merged([
+      tuft(5, 0.3, 0.014, '#1c4a38', '#5fa070'),
+      ...[0, 1, 2, 3, 4].map((i) => white(new CylinderGeometry(0.1, 0.03, 0.045, 7).rotateX(0.5).translate(Math.cos(i * 2.4) * 0.26, 0.8 + chance(i, 12) * 0.3, Math.sin(i * 2.4) * 0.26), '#ffffff')),
+    ]),
+    sunflower: sunflower(),
+    bamboo: bamboo(),
+    blossom: merged(Array.from({ length: 11 }, (_, i) => {
+      const y = 0.12 + chance(i, 14) * 0.36
+      const r = Math.sqrt(Math.max(0, 0.29 - y * y)) + 0.02
+      return new IcosahedronGeometry(0.12, 0).translate(Math.cos(i * 2.4) * r, y, Math.sin(i * 2.4) * r)
+    })),
+    rock: new IcosahedronGeometry(0.5, 0).scale(1, 0.62, 0.8),
     bush: new IcosahedronGeometry(0.5, 1),
     trunk: new CylinderGeometry(0.07, 0.11, 3.6, 7).translate(0, 1.8, 0),
     pole: mergeGeometries([
@@ -267,7 +312,7 @@ export class Roadside {
     const kerb = (i: number) => (rows[i]!.kind > 1 ? 0.15 : 0)
 
     const ribbon = new Ribbon()
-    const stands: Record<'grass' | 'pampas' | 'flower' | 'bush' | 'crown' | 'trunk' | 'pole' | 'drum' | 'post' | 'machine', { m: Matrix4; c?: Color }[]> = { grass: [], pampas: [], flower: [], bush: [], crown: [], trunk: [], pole: [], drum: [], post: [], machine: [] }
+    const stands: Record<Exclude<Plant, 'hydrangea' | 'tree'> | 'blossom' | 'bush' | 'crown' | 'trunk' | 'pole' | 'drum' | 'post' | 'machine', { m: Matrix4; c?: Color }[]> = { grass: [], pampas: [], flower: [], cosmos: [], sasa: [], fern: [], sunflower: [], bamboo: [], rock: [], blossom: [], bush: [], crown: [], trunk: [], pole: [], drum: [], post: [], machine: [] }
     const upright = (p: Vec3, turn: number, sx: number, sy = sx, sz = sx) => new Matrix4().makeRotationY(turn).scale(new Vector3(sx, sy, sz)).setPosition(...p)
     /** Facing the road, with its back to whatever is behind */
     const facing = (i: number, side: Side, p: Vec3) => {
@@ -283,7 +328,7 @@ export class Roadside {
     const bush = (i: number, side: Side, x: number, y: number, seed: number) =>
       stands.bush.push({ m: upright(place(i, side, x, y + 0.28), chance(seed) * 6, 1 + chance(seed, 1) * 0.3, 0.75 + chance(seed, 2) * 0.25, 0.8), c: green(seed) })
 
-    const tufts: { i: number; k: 0 | 1; p: XY; seed: number }[] = []
+    const tufts: { i: number; side: Side; p: XY; seed: number; plant: Plant }[] = []
     for (const k of [0, 1] as const) {
       const side = SIDES[k]
       const width = walk[k]!
@@ -338,11 +383,17 @@ export class Roadside {
         if (taken[k]![i] && !r.open[k] && r.gap > 6 && !onStreet(spot(i, side, 0.9), 0.5, r.at) && r.row % 14 > 1) for (const d of [0, 1]) bush(i, side, 0.9, -0.05, seed * 3 + d)
         if (!town[i] && r.row % 10 === 0 && free(i, k)) stands.post.push({ m: upright(place(i, side, 0.2, 0), 0, 1) })
         if (!r.open[k]) {
-          for (let q = 0; q < 11; q++) {
-            const x = (w ? w + 0.3 : held(i) ? 1 : 0.35) + chance(seed, 60 + q) ** 1.8 * 5.5
-            if (x > clear[k]![i]! - 0.2) continue
+          const patch = patchAt(r.row, k)
+          for (let q = 0; q < 13; q++) {
+            if (chance(seed, 80 + q) > patch.density) continue
+            const plant = pick(patch, chance(seed, 95 + q))
+            const tall = plant === 'tree' || plant === 'bamboo'
+            const stout = plant === 'hydrangea' || plant === 'rock' ? 0.55 : 0
+            const x = (w ? w + 0.3 : held(i) ? 1 : 0.35) + stout + (tall ? 2.6 + chance(seed, 60 + q) * 6 : chance(seed, 60 + q) ** 1.8 * 5.5)
+            // Grown trees want room, and fewer of them
+            if (x > clear[k]![i]! - (tall ? 1.8 : 0.2 + stout) || (tall && (town[i] || r.row % 2))) continue
             const p = spot(i, side, x)
-            tufts.push({ i, k, seed: seed * 12 + q, p: [p[0] + (chance(seed, 70 + q) - 0.5) * 2 * r.heading[0], p[1] + (chance(seed, 70 + q) - 0.5) * 2 * r.heading[1]] })
+            tufts.push({ i, side, plant, seed: seed * 14 + q, p: [p[0] + (chance(seed, 70 + q) - 0.5) * 2 * r.heading[0], p[1] + (chance(seed, 70 + q) - 0.5) * 2 * r.heading[1]] })
           }
         }
       }
@@ -350,18 +401,45 @@ export class Roadside {
 
     const lie = await sampleElevation(tufts.map((t) => toLngLat(t.p)), 0)
     if (stopped()) return
-    tufts.forEach(({ i, p, seed }, t) => {
+    tufts.forEach(({ i, side, p, seed, plant }, t) => {
       const y = lie[t]!
-      if (y < rows[i]!.height - 2.5 || onStreet(p, 0.3)) return
-      const pick = chance(seed, 31)
+      const tall = plant === 'tree' || plant === 'bamboo'
+      if (y < rows[i]!.height - (tall ? 6 : 2.5) || onStreet(p, tall ? 1.8 : 0.3)) return
       const turn = chance(seed, 32) * 6.3
       const at: Vec3 = [p[0], y - 0.05, -p[1]]
       const tint = 0.75 + chance(seed, 33) * 0.6
-      if (pick < 0.07) stands.pampas.push({ m: upright(at, turn, 1.5 + chance(seed, 34) * 0.5), c: new Color(tint, tint, tint) })
-      else if (pick < 0.14) stands.flower.push({ m: upright(at, turn, 0.45 + chance(seed, 34) * 0.2), c: new Color(['#ff8fc0', '#ffe27a', '#c9b8ff'][seed % 3]!) })
-      else {
-        const size = 0.35 + chance(seed, 34) * 0.45
-        stands.grass.push({ m: upright(at, turn, size * 1.4, size, size * 1.4), c: new Color(tint, tint, tint * (0.85 + chance(seed, 35) * 0.3)) })
+      const r = chance(seed, 34)
+      const shade = new Color(tint, tint, tint * (0.85 + chance(seed, 35) * 0.3))
+      const stand = (m: Matrix4, c: Color) => stands[plant as keyof typeof stands].push({ m, c })
+      const one = (...of: string[]) => new Color(of[Math.floor(chance(seed, 36) * of.length)]!)
+      switch (plant) {
+        case 'pampas': return stand(upright(at, turn, 1.3 + r * 0.8), shade)
+        case 'flower': return stand(upright(at, turn, 0.45 + r * 0.2), one('#ff8fc0', '#ffe27a', '#c9b8ff'))
+        case 'cosmos': return stand(upright(at, turn, 0.75 + r * 0.45), one('#ff7fb5', '#ff7fb5', '#ffd3e6', '#ffffff', '#d8447f'))
+        case 'sasa': return stand(upright(at, turn, 0.8 + r * 0.5, 0.5 + r * 0.5), shade)
+        case 'fern': return stand(upright(at, turn, 0.6 + r * 0.5, 0.35 + r * 0.25), shade)
+        case 'rock': return stand(upright(at, turn, 0.5 + r * r * 1.3), new Color().setHSL(0.7, 0.08, 0.26 + chance(seed, 37) * 0.14))
+        case 'bamboo': return stand(upright(at, turn, 0.85 + r * 0.4), shade)
+        // They face the way most of the light comes from, as a field of them does
+        case 'sunflower': return stand(upright(at, Math.atan2(-rows[i]!.heading[1] * side, rows[i]!.heading[0] * side) + (chance(seed, 38) - 0.5) * 0.9, 1.15 + r * 0.5), new Color(tint * 0.2 + 0.85, tint * 0.2 + 0.85, 0.95))
+        case 'hydrangea': {
+          const size = 1 + r * 0.6
+          stands.bush.push({ m: upright([at[0], at[1] + size * 0.3, at[2]], turn, size, size * 0.8), c: new Color().setHSL(0.38, 0.4, 0.2 + chance(seed, 37) * 0.06) })
+          // One bush next to another tends to the same colour
+          const hue = [0.62, 0.7, 0.78, 0.9][Math.floor(chance(Math.floor(rows[i]!.row / 9), 39) * 4)]!
+          return void stands.blossom.push({ m: upright([at[0], at[1] + size * 0.3, at[2]], turn, size, size * 0.8), c: new Color().setHSL(hue + r * 0.04, 0.6, 0.66) })
+        }
+        case 'tree': {
+          const size = 1 + r * 0.7
+          const c = one('#e2542f', '#f0a02c', '#e9c53a', '#2f7d58', '#3c8a50', '#f29fc0')
+          stands.trunk.push({ m: upright(at, turn, size) })
+          for (const [dx, h, w] of [[0, 4.1, 3], [0.7, 4.9, 2.1], [-0.6, 5, 1.9]] as const) stands.crown.push({ m: upright([at[0] + dx * size, at[1] + h * size, at[2] + dx * 0.5], chance(seed, h) * 6, w * size, w * size * 0.8), c: c.clone().offsetHSL(0, 0, (chance(seed, w) - 0.5) * 0.08) })
+          return
+        }
+        default: {
+          const size = 0.35 + r * 0.45
+          stand(upright(at, turn, size * 1.4, size, size * 1.4), shade)
+        }
       }
     })
 
@@ -400,7 +478,9 @@ export class Roadside {
     const plain = (at: { m: Matrix4 }[]) => at.map(({ m }) => ({ m }))
     add(g.grass, m.blades, stands.grass)
     add(g.pampas, m.blades, stands.pampas)
-    add(g.flower, m.blades, stands.flower)
+    for (const k of ['flower', 'cosmos', 'sasa', 'fern', 'sunflower', 'bamboo'] as const) add(g[k], m.blades, stands[k])
+    add(g.blossom, m.leaves, stands.blossom)
+    add(g.rock, m.leaves, stands.rock)
     add(g.bush, m.leaves, [...stands.bush, ...stands.crown])
     add(g.trunk, m.wood, stands.trunk)
     add(g.pole, m.concrete, stands.pole)

@@ -1,5 +1,5 @@
 // Trees beside the road, where OpenStreetMap has woods. Rebuilt around the rider as they go.
-import { Color, ConeGeometry, CylinderGeometry, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
+import { Color, ConeGeometry, CylinderGeometry, Group, IcosahedronGeometry, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
 import type { Position } from 'geojson'
 import { headingAt, pointAt, valueAt, type Course } from './course'
 import { offset, type LngLat } from './geo'
@@ -54,10 +54,11 @@ export class Scenery {
   /** Where the group's origin is */
   anchor?: { at: LngLat; altitude: number }
   private crowns = new InstancedMesh(new ConeGeometry(1, 1, 7).translate(0, 0.5, 0), new MeshStandardMaterial({ roughness: 0.9, flatShading: true }), MAX_TREES)
+  private rounds = new InstancedMesh(new IcosahedronGeometry(1, 1).translate(0, 1, 0), new MeshStandardMaterial({ roughness: 0.9, flatShading: true }), MAX_TREES)
   private trunks = new InstancedMesh(new CylinderGeometry(0.14, 0.2, 1, 5).translate(0, 0.5, 0), new MeshStandardMaterial({ color: '#3a2c48' }), MAX_TREES)
 
   constructor() {
-    for (const m of [this.crowns, this.trunks]) {
+    for (const m of [this.crowns, this.rounds, this.trunks]) {
       m.count = 0
       m.frustumCulled = false // the camera's matrix is MapLibre's, not one Three can cull by
       this.group.add(m)
@@ -88,6 +89,8 @@ export class Scenery {
 
     const woods = woodsIn(map)
     let trees = 0
+    let cones = 0
+    let rounds = 0
     for (let k = Math.ceil(from / 8); k * 8 <= to; k++) {
       const bore = c.tunnels?.some(([a, b]) => k * 8 > a - 12 && k * 8 < b + 12)
       for (let i = 0; i < 10 && trees < MAX_TREES; i++) {
@@ -99,13 +102,25 @@ export class Scenery {
         const pos = place(p)
         const h = 6 + hash(seed + 0.1) * 8
         this.trunks.setMatrixAt(trees, m.compose(pos, q, new Vector3(1, h * 0.3, 1)))
-        this.crowns.setMatrixAt(trees, m.compose(pos.clone().setY(pos.y + h * 0.2), q, new Vector3(h * 0.24, h * 0.85, h * 0.24)))
-        this.crowns.setColorAt(trees++, color.setHSL(0.47 + hash(seed + 0.8) * 0.09, 0.42, 0.2 + hash(seed + 0.9) * 0.12))
+        // Cedars here, broad leaves there, by the hundred metres, and some of each everywhere
+        const broad = (Math.sin(k / 9) + Math.sin(k / 23 + 1)) * 0.28 + 0.45 + (i % 2 ? 0.12 : -0.12)
+        if (hash(seed + 0.4) > broad) {
+          this.crowns.setMatrixAt(cones, m.compose(pos.clone().setY(pos.y + h * 0.2), q, new Vector3(h * 0.24, h * 0.85, h * 0.24)))
+          this.crowns.setColorAt(cones++, color.setHSL(0.47 + hash(seed + 0.8) * 0.09, 0.42, 0.2 + hash(seed + 0.9) * 0.12))
+        } else {
+          const w = h * (0.26 + hash(seed + 0.5) * 0.1)
+          this.rounds.setMatrixAt(rounds, m.compose(pos.clone().setY(pos.y + h * 0.22), q, new Vector3(w, h * 0.33, w)))
+          const turned = hash(seed + 0.7) < 0.22
+          this.rounds.setColorAt(rounds++, turned ? color.setHSL(0.03 + hash(seed + 0.8) * 0.09, 0.6, 0.42) : color.setHSL(0.33 + hash(seed + 0.8) * 0.1, 0.38, 0.22 + hash(seed + 0.9) * 0.12))
+        }
+        trees++
       }
     }
-    this.crowns.count = this.trunks.count = trees
-    for (const mesh of [this.crowns, this.trunks]) mesh.instanceMatrix.needsUpdate = true
-    if (this.crowns.instanceColor) this.crowns.instanceColor.needsUpdate = true
+    this.trunks.count = trees
+    this.crowns.count = cones
+    this.rounds.count = rounds
+    for (const mesh of [this.crowns, this.rounds, this.trunks]) mesh.instanceMatrix.needsUpdate = true
+    for (const mesh of [this.crowns, this.rounds]) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
   }
 
   /** Moves the group so its anchor is right, seen from `at` */
