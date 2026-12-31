@@ -11,6 +11,7 @@ import { CornerSigns } from './cornerSigns'
 import { Milestones } from './milestones'
 import { Road } from './road'
 import { Scenery } from './scenery'
+import { Water } from './water'
 
 export interface RiderState {
   /** False in first person */
@@ -35,12 +36,13 @@ export interface RiderState {
   wheel: number
 }
 
-export function riderLayer(course: Course, loop: boolean, calm: boolean): CustomLayerInterface & { state?: RiderState; scenery: Scenery; city: City; road: Road; milestones: Milestones; signs: CornerSigns } {
+export function riderLayer(course: Course, loop: boolean, calm: boolean): CustomLayerInterface & { state?: RiderState; scenery: Scenery; city: City; road: Road; milestones: Milestones; signs: CornerSigns; water: Water } {
   const road = new Road(course, loop)
   const city = new City()
   const scenery = new Scenery()
   const milestones = new Milestones(course, loop, calm)
   const signs = new CornerSigns(course, loop)
+  const water = new Water()
   let renderer: WebGLRenderer
   let map: maplibregl.Map
   const scene = new Scene()
@@ -59,7 +61,7 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
     sky.groundColor.set(blend(l, ['#3a2a55', '#8c9a70', '#1c1a38']))
     sky.intensity = between(l, [2, 2.6, 1.3])
   })
-  scene.add(cyclist.root, scenery.group, city.group, road.group, milestones.group, signs.group, sun, sky)
+  scene.add(cyclist.root, scenery.group, city.group, road.group, milestones.group, signs.group, water.group, sun, sky)
 
   return {
     id: 'rider',
@@ -71,6 +73,7 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
     road,
     milestones,
     signs,
+    water,
     onAdd(m, gl) {
       map = m as maplibregl.Map
       renderer = new WebGLRenderer({ canvas: map.getCanvas(), context: gl as WebGL2RenderingContext, antialias: true })
@@ -82,10 +85,11 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
       cyclist.root.visible = s.visible
       scenery.follow(s.at, s.altitude)
       road.follow(s.at, s.altitude, s.camera, s.inside)
-      city.group.visible = scenery.group.visible = milestones.group.visible = signs.group.visible = !s.inside
+      city.group.visible = scenery.group.visible = milestones.group.visible = signs.group.visible = water.group.visible = !s.inside
       milestones.follow(s.at, s.altitude)
       signs.follow(s.at, s.altitude)
       city.follow(s.at, s.altitude, s.camera, performance.now() / 1000)
+      water.follow(s.at, s.altitude, s.camera, performance.now() / 1000)
       cyclist.pose(s.crank, s.wheel)
       // Yaw from -z (north) to the heading; the nose up on a climb; into the bend
       cyclist.root.rotation.set(Math.atan(s.grade / 100), Math.atan2(-s.heading[0], s.heading[1]), s.lean)
@@ -116,6 +120,7 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
       road.dispose()
       milestones.dispose()
       signs.dispose()
+      water.dispose()
       unlight()
       scene.traverse((o) => {
         if (o instanceof Mesh) {

@@ -328,6 +328,7 @@ function start(c: Course) {
       builtAt = now
       layer.scenery.rebuild(map!, c, s, (p) => layer.road.covers(p))
       layer.city.update(pointAt(c, s))
+      layer.water.update(pointAt(c, s))
     }
     const to = pathHeading(c, s)
     // Eyes on the road ahead, not straight on
