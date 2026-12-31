@@ -1,0 +1,53 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+dtwin bike is a smart-trainer web app: plan a route on real roads, then ride it in 3D with the real gradients sent to the trainer. UI text and the README are Japanese; code comments and commit messages are English.
+
+## Commands
+
+```bash
+pnpm dev                                                       # http://localhost:3000 (Chrome / Edge, for Web Bluetooth)
+pnpm build && pnpm start                                       # production; binds 127.0.0.1 and reads .env
+pnpm test                                                      # vitest, once
+pnpm exec vitest run tests/road.test.ts -t "rounds the corner" # one file / one test
+pnpm typecheck
+```
+
+There is no linter. The tests don't render anything, so check visual changes in a browser. Without a trainer, the ride page has a demo mode (↑ / ↓ for power, `c` for the camera).
+
+## Architecture
+
+Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which only proxies the Garmin API. Logic lives in `app/lib`; the two pages wire it together: `app/pages/index.vue` (planner) and `app/pages/ride/[id].vue` (the ride loop: power → `physics.ts` → distance `s` → camera, HUD, trainer grade, recording). Routes and rides are stored in IndexedDB (`store.ts`).
+
+### Waypoints to course
+
+`routing.ts` → `buildCourse.ts` → `course.ts`
+
+- `findRoute()` tries BRouter `moped` first (carriageways only, no motorways), then `moped` with the points moved onto a road, then `fastbike`, then OSRM. These are public servers. `onRoads: false` means a fallback that may use footways, and the planner says so.
+- `buildCourse()` resamples to 10 m and reads elevation from Mapterhorn DEM tiles (`dem.ts`).
+- The DEM is the ground surface, so bridges and tunnels are interpolated in a straight line between their ends. BRouter does not return bridge or tunnel tags; `findStructures` in `streets.ts` matches the course against `brunnel` in the vector tiles instead.
+- Saved routes without `tunnels` predate that step; the ride page rebuilds and re-saves them.
+
+### Ride rendering
+
+MapLibre draws the terrain, ground, other roads, water, labels and sky (style in `map.ts`). The ridden road, buildings, trees, tunnels and rider are one Three.js scene inside a MapLibre custom layer (`riderLayer.ts`), sharing its WebGL context and depth buffer.
+
+- The scene is in metres centred on the rider: x east, y up, z south. The `follow` methods of `road`, `city` and `scenery` reposition their groups every frame.
+- The camera matrix is MapLibre's, so Three's frustum culling can't be relied on; hence `frustumCulled = false` on some meshes.
+- There are two height profiles. Physics, trainer grade and recordings use the smoothed `course`; anything on screen must use `road.heightAt(s)`, or it floats above or sinks into the road.
+- `roadPath.ts` is the pure, testable geometry; `road.ts` turns it into meshes in stretches. `city.ts` builds buildings per z14 vector tile. Their shapes and heights come from OSM; windows, shops, signs and roofs are invented.
+
+### Tunnels (`tunnel.ts`)
+
+MapLibre keeps its camera above the terrain and has no public way to turn that off. So:
+
+- With the camera inside a tunnel, `riderLayer.ts` clears the buffers and draws the whole frame with its own `PerspectiveCamera`. Objects named `'outside'` are hidden.
+- From outside, the mouth is cut through the terrain in two passes: mark the stencil, then wipe the depth. One pass doesn't work, because the depth test uses the `gl_FragDepth` being written.
+- The drone view falls back to the chase view near tunnels.
+
+### Garmin
+
+`server/api/garmin/*` uses Garmin's Personal API with `NUXT_GARMIN_API_KEY` (see `.env.example`). It is read-only and covers activities, not saved Courses. Rides therefore go out as a FIT file (`fit.ts`) that the user imports into Garmin Connect by hand, and courses come in as GPX / FIT files.
+
+These endpoints have no authentication and return the key owner's data. Don't expose the server publicly while a key is set.
