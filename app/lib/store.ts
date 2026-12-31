@@ -18,6 +18,8 @@ export interface SavedRide {
   startedAt: number
   climb: number
   samples: Sample[]
+  /** Once uploaded to intervals.icu */
+  intervalsId?: string
 }
 
 const promised = <T>(r: IDBRequest<T>) =>

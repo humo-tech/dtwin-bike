@@ -6,6 +6,7 @@ import { encodeRide, type Sample } from '~/lib/fit'
 import { HeartRateMonitor, PowerMeter, Trainer, hasWebBluetooth, type TrainerData } from '~/lib/ftms'
 import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
+import { uploadRide } from '~/lib/intervals'
 import { createMap, maplibregl, showCourse, slimRoads } from '~/lib/map'
 import { nextSpeed } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
@@ -33,6 +34,8 @@ const trainerName = ref('')
 const controllable = ref(false)
 const hrName = ref('')
 const meterName = ref('')
+const intervals = ref(false)
+const sending = ref(false)
 /** Counts the times out of a tunnel into the light */
 const flash = ref(0)
 const demoPower = ref(180)
@@ -159,6 +162,18 @@ async function finish() {
 function exportFit() {
   const r = done.value!
   download(`${r.name}.fit`, encodeRide(r.samples, r.climb) as Uint8Array<ArrayBuffer>, 'application/octet-stream')
+}
+
+async function sendRide() {
+  sending.value = true
+  error.value = ''
+  try {
+    done.value = await uploadRide(done.value!)
+  } catch (e) {
+    error.value = `intervals.icu に送れません: ${(e as { statusMessage?: string }).statusMessage ?? (e as Error).message}`
+  } finally {
+    sending.value = false
+  }
 }
 
 const onKey = (ev: KeyboardEvent) => {
@@ -360,6 +375,7 @@ onMounted(async () => {
     slimRoads(map!, c.points[0]![1])
     start(c)
   })
+  intervals.value = await $fetch('/api/intervals/status').then((r) => r.configured, () => false)
   window.addEventListener('keydown', onKey)
   document.addEventListener('visibilitychange', onVisible)
 })
@@ -439,6 +455,7 @@ onBeforeUnmount(() => {
         <p>{{ ((done.samples.at(-1)?.dist ?? 0) / 1000).toFixed(2) }} km ・ {{ clock }} ・ ↑{{ done.climb.toFixed(0) }} m</p>
         <div class="row">
           <button class="primary" @click="exportFit">FIT をダウンロード</button>
+          <button v-if="intervals" :disabled="sending || !!done.intervalsId" @click="sendRide">{{ done.intervalsId ? '✓ intervals.icu' : sending ? '送信中…' : 'intervals.icu に送る' }}</button>
           <a class="button" href="https://connect.garmin.com/modern/import-data" target="_blank" rel="noopener">Garmin Connect に取り込む</a>
           <NuxtLink class="button" to="/">ルートへ戻る</NuxtLink>
         </div>
