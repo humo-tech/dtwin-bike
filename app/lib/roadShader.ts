@@ -6,16 +6,19 @@ export const LAMP_GAP = 32
 
 const vertexShader = /* glsl */ `
 attribute vec2 aRoad;  // metres right of the middle, and along the course (on a side: metres down)
-attribute vec4 aKind;  // half width, kind (0 path, 1 lane, 2 street, 3 main), lit, part (0 top, 1 side, 2 rail)
+attribute vec4 aKind;  // half width, kind (0 path, 1 lane, 2 street, 3 main), lit, part (0 top, 0.25 another street's, 1 side, 2 rail, 3 handrail)
+attribute vec4 aMouth; // metres to the nearest junction's edge, 1 if it's ahead, what to paint, the side it opens on
 attribute vec3 aSlope; // the slope's colour
 varying vec2 vRoad;
 varying vec4 vKind;
+varying vec4 vMouth;
 varying vec3 vSlope;
 varying vec3 vNormal2;
 varying vec3 vFromRider;
 void main() {
   vRoad = aRoad;
   vKind = aKind;
+  vMouth = aMouth;
   vSlope = aSlope;
   vNormal2 = normal;
   vec4 p = modelMatrix * vec4(position, 1.0);
@@ -33,6 +36,7 @@ uniform float uInside; // the camera is in a tunnel
 uniform vec3 uLight;
 varying vec2 vRoad;
 varying vec4 vKind;
+varying vec4 vMouth;
 varying vec3 vSlope;
 varying vec3 vNormal2;
 varying vec3 vFromRider;
@@ -87,19 +91,29 @@ void main() {
     float centre = band(abs(x), -1.0, 0.075, px.x) * step(1.5, kind);
     vec3 white = vec3(0.80, 0.79, 0.86);
     vec3 yellow = vec3(0.95, 0.60, 0.12);
-    float paint = max(edge, centre * (kind > 2.5 ? 1.0 : dash)) * worn;
-    base = mix(base, centre > edge && kind > 2.5 ? yellow : white, paint);
+    // At a junction the lines break off
+    float gap = vMouth.x;
+    float mouth = (1.0 - smoothstep(-0.1, 0.1, gap)) * (vMouth.w == 0.0 || x * vMouth.w > 0.0 ? 1.0 : 0.0);
+    edge *= 1.0 - mouth;
+    centre *= vMouth.z < 0.5 ? 1.0 : smoothstep(0.0, 0.1, gap - (vMouth.z > 1.5 ? 5.5 : 0.6));
+    // Traffic keeps left: the stop line is on the half that comes up to it
+    float stopAt = vMouth.z > 1.5 ? 5.5 : 0.6;
+    float stopLine = step(0.5, vMouth.z) * band(gap, stopAt, stopAt + 0.42, px.y) * step(x * vMouth.y, 0.0) * step(abs(x), halfW - 0.62);
+    float zebra = step(1.5, vMouth.z) * band(gap, 1.2, 4.2, px.y) * band(fract(x / 0.9 + 0.25), 0.0, 0.5, px.x / 0.9) * step(abs(x), halfW - 0.5);
+    float paint = max(max(edge, centre * (kind > 2.5 ? 1.0 : dash)), max(stopLine, zebra)) * worn;
+    base = mix(base, centre > max(edge, max(stopLine, zebra)) && kind > 2.5 ? yellow : white, paint);
 
     // Start and finish, in checks
-    float gate = max(band(s, 1.0, 3.0, px.y), band(s, uLength - 3.0, uLength - 1.0, px.y)) * step(abs(x), halfW - 0.7);
+    float ours = step(vKind.w, 0.1);
+    float gate = ours * max(band(s, 1.0, 3.0, px.y), band(s, uLength - 3.0, uLength - 1.0, px.y)) * step(abs(x), halfW - 0.7);
     base = mix(base, vec3(mod(floor(x / 0.5) + floor(s / 0.5), 2.0) * 0.85 + 0.04), gate);
 
     // Every kilometre, a bar across
     float kmAt = floor(s / 1000.0 + 0.5) * 1000.0;
-    if (kmAt > 0.0) glow += vec3(0.10, 0.75, 0.66) * band(s, kmAt - 0.2, kmAt + 0.2, px.y) * step(abs(x), halfW - 0.7);
+    if (kmAt > 0.0 && ours > 0.5) glow += vec3(0.10, 0.75, 0.66) * band(s, kmAt - 0.2, kmAt + 0.2, px.y) * step(abs(x), halfW - 0.7);
 
     // Light strips down both sides tell the slope
-    float strip = band(abs(x), halfW - 0.22, halfW - 0.08, px.x);
+    float strip = band(abs(x), halfW - 0.22, halfW - 0.08, px.x) * (1.0 - mouth);
     // (on the level they fade: grey beside the white line would only double it)
     float vivid = smoothstep(0.1, 0.45, max(vSlope.r, max(vSlope.g, vSlope.b)) - min(vSlope.r, min(vSlope.g, vSlope.b)));
     glow += vSlope * vivid * strip * 1.2 + vSlope * vivid * 0.12 * exp(-max(0.0, halfW - abs(x)) * 1.6);

@@ -1,13 +1,17 @@
 // The course as a road, in Three.js: built a stretch at a time ahead of the rider, on the same
 // ground the map shows
-import { BufferGeometry, Color, CylinderGeometry, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
+import { Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { DECK, runsOf } from './bridge'
 import { gradeColor, tunnelAt, valueAt, type Course } from './course'
+import { KINDS, findNodes, mouthAt, mouthFrom, nearestOn, type Line, type Node } from './crossroads'
 import { sampleElevation } from './dem'
 import { offset, type LngLat } from './geo'
-import { EASE, ROW, pathAt, pathHeading, roadHeights, type Kind, type Profile } from './roadPath'
+import { EASE, ROW, pathAt, pathHeading, roadHeights, type Profile } from './roadPath'
+import { PART, Ribbon, type Look, type Vec3 } from './ribbon'
 import { LAMP_GAP, roadMaterial } from './roadShader'
-import { localTo, streetAt, streetsAround } from './streets'
+import { SIDE_REACH, buildSideStreets, instanced, nearestRow, sideGroup, type Spine } from './sideStreets'
+import { linesAround, localTo, segmentsOf, streetAt } from './streets'
 import { buildTunnel, tunnelMaterials } from './tunnel'
 
 const ROWS = 200 // in a stretch: 400 m
@@ -15,7 +19,6 @@ const PAD = EASE + 6 // rows more at each end, so heights and widths meet
 const AHEAD = 4
 const BEHIND = 1
 const LAT_M = 111_195
-const KINDS: Kind[] = ['path', 'lane', 'street', 'main']
 
 interface Stretch {
   first: number
@@ -24,14 +27,19 @@ interface Stretch {
   heights: number[]
   widths: number[]
   dropped?: boolean
+  /** Streets round it, in metres from the anchor */
+  lines?: Line[]
 }
 
 export class Road {
   readonly group = new Group()
   private material
+  /** For the streets round about: where roads overlap, the bigger lies on top, and ours over all */
+  private sideMaterials
   private tunnel = tunnelMaterials()
   private stretches = new Map<number, Stretch>()
   private queue: Promise<void> = Promise.resolve()
+  private sideQueue: Promise<void> = Promise.resolve()
   private readonly last: number
   private pole = mergeGeometries([
     new CylinderGeometry(0.05, 0.08, 5.6, 8).translate(0, 2.8, 0),
@@ -45,6 +53,13 @@ export class Road {
 
   constructor(private course: Course, private loop: boolean) {
     this.material = roadMaterial(course.length)
+    this.sideMaterials = KINDS.map((_, i) => {
+      const m = this.material.clone()
+      m.uniforms = this.material.uniforms
+      m.polygonOffset = true
+      m.polygonOffsetFactor = m.polygonOffsetUnits = KINDS.length - i
+      return m
+    })
     this.last = Math.floor((Math.ceil(course.length / ROW) - 1) / ROWS)
   }
 
@@ -116,13 +131,14 @@ export class Road {
     const anchor = rows[PAD]!.p
     const local = localTo(anchor)
 
-    const streets = await streetsAround(rows.map((r) => r.p), local)
-    const found = rows.map((r) => streetAt(streets, local(r.p), r.h)?.profile)
+    const ways = await linesAround(rows.map((r) => r.p), local, SIDE_REACH)
+    const streets = segmentsOf(ways)
+    const found = rows.map((r) => streetAt(streets, local(r.p), r.h))
     // Most common within 20 m, so a crossing doesn't widen the road for a moment
     const profiles = found.map((_, i): Profile => {
       const votes = new Map<Profile['width'], { n: number; p: Profile }>()
       for (let k = Math.max(0, i - 5); k <= Math.min(found.length - 1, i + 5); k++) {
-        const p = found[k]
+        const p = found[k]?.profile
         if (p) votes.set(p.width, { n: (votes.get(p.width)?.n ?? 0) + 1, p })
       }
       return [...votes.values()].sort((a, b) => b.n - a.n)[0]?.p ?? { kind: 'lane', width: 4.6 }
@@ -142,66 +158,62 @@ export class Road {
     const inside = rows.map((r) => !!tunnelAt(c, r.s))
     const heights = roadHeights(across, rows.map((r) => valueAt(c, c.ele, r.s)), inside).map((h) => h + 0.12)
 
-    const position: number[] = []
-    const normal: number[] = []
-    const road: number[] = []
-    const kinds: number[] = []
-    const slope: number[] = []
-    const index: number[] = []
+    const drop = (i: number, side = 0) => heights[i]! - across[i]![side < 0 ? 0 : side > 0 ? 4 : 2]!
+    // A bridge is where the map says so, or where the ground is far below
+    const bridges = runsOf(rows.map((_, i) => !inside[i] && (found[i]?.brunnel === 'bridge' || drop(i) > 5)), 5, 5)
+    const bridge = rows.map((_, i) => bridges.some(([a, b]) => i >= a && i <= b))
+
+    const spine: Spine = {
+      at: rows.map((r) => local(r.p)),
+      heading: rows.map((r) => r.h),
+      height: heights,
+      half: widths.map((w) => w / 2),
+      level: rows.map((_, i) => !inside[i] && !bridge[i]),
+      own: (i) => rows[i]!.s >= st.first * ROW && (rows[i]!.s < (st.first + ROWS) * ROW || rows[i]!.s >= c.length),
+    }
+    // Motorways don't meet the streets, and footpaths don't break the paint
+    const lines = ways.filter((w) => w.cls !== 'motorway' && w.cls !== 'path')
+    const nodes = findNodes(lines)
+    const mouths = nodes.flatMap((n) => {
+      const { row, d } = nearestRow(spine, n.at)
+      return d < 4 && spine.level[row] ? (mouthAt(n, rows[row]!.s, rows[row]!.h, profiles[row]!.kind) ?? []) : []
+    })
+    const mouth = rows.map((r) => mouthFrom(mouths, r.s))
+    const open = (i: number, side: number) => mouth[i]![0] < 0 && (mouth[i]![3] === 0 || mouth[i]![3] === side)
+
     const color = new Color()
     const last = rows.length - 1 - PAD
     const lit = profiles.map((p, i) => (inside[i] ? 2 : p.kind === 'path' ? 0 : 1)) // 2: by the tunnel's lamps
-    /** A strip between two lines along the road */
-    const strip = (
-      side: (i: number) => { a: [LngLat, number]; b: [LngLat, number]; ua: number; ub: number; n: [number, number, number] },
-      part: number,
-      keep: (i: number) => boolean = () => true,
-    ) => {
-      for (let i = PAD; i <= last; i++) {
-        const { a, b, ua, ub, n } = side(i)
-        color.set(gradeColor(valueAt(c, c.grade, rows[i]!.s)))
-        for (const [[p, y], u] of [[a, ua], [b, ub]] as const) {
-          const [x, z] = local(p)
-          position.push(x, y, -z)
-          normal.push(...n)
-          road.push(u, rows[i]!.s)
-          kinds.push(widths[i]! / 2, KINDS.indexOf(profiles[i]!.kind), lit[i]!, part)
-          slope.push(color.r, color.g, color.b)
-        }
-        const v = position.length / 3
-        if (i > PAD && keep(i - 1) && keep(i)) index.push(v - 4, v - 3, v - 2, v - 3, v - 1, v - 2)
-      }
+    const pos = (i: number, x: number, y: number): Vec3 => {
+      const [e, n] = local(right(i, x))
+      return [e, heights[i]! + y, -n]
     }
-    strip((i) => {
+    const look = (i: number): Look => {
+      color.set(gradeColor(valueAt(c, c.grade, rows[i]!.s)))
+      return { s: rows[i]!.s, half: widths[i]! / 2, kind: KINDS.indexOf(profiles[i]!.kind), lit: lit[i]!, slope: [color.r, color.g, color.b], mouth: mouth[i]! }
+    }
+    const ribbon = new Ribbon()
+    ribbon.strip(PAD, last, (i) => {
       const w = widths[i]! / 2
-      return { a: [right(i, -w), heights[i]!], b: [right(i, w), heights[i]!], ua: -w, ub: w, n: [0, 1, 0] }
-    }, 0)
-    for (const sign of [-1, 1]) {
-      const edge = (i: number) => right(i, (sign * widths[i]!) / 2)
-      const drop = (i: number) => heights[i]! - across[i]![sign < 0 ? 0 : 4]!
-      const out = (i: number): [number, number, number] => [sign * rows[i]!.h[1], 0, sign * rows[i]!.h[0]]
-      strip((i) => {
-        // A bank down to the ground; under a bridge, just the deck's edge
-        const deep = drop(i) > 5 ? 1.2 : drop(i) + 1.5
-        return { a: [edge(i), heights[i]!], b: [edge(i), heights[i]! - deep], ua: 0, ub: deep, n: out(i) }
-      }, 1, (i) => !inside[i])
+      return { a: pos(i, -w, 0), b: pos(i, w, 0), ua: -w, ub: w, n: [0, 1, 0] }
+    }, look, PART.top)
+    for (const side of [-1, 1]) {
+      const w = (i: number) => (side * widths[i]!) / 2
+      const out = (i: number): Vec3 => [side * rows[i]!.h[1], 0, side * rows[i]!.h[0]]
+      ribbon.strip(PAD, last, (i) => {
+        // A bank down to the ground; on a bridge, just the deck's edge
+        const deep = bridge[i] ? DECK : drop(i, side) + 1.5
+        return { a: pos(i, w(i), 0), b: pos(i, w(i), -deep), ua: 0, ub: deep, n: out(i) }
+      }, look, PART.side, (i) => !inside[i])
       const rail = (i: number) => {
-        if (inside[i]) return false
-        for (let k = -3; k <= 3; k++) if (drop(Math.max(0, Math.min(rows.length - 1, i + k))) > 1.4 && profiles[i]!.kind !== 'path') return true
+        if (inside[i] || open(i, side) || profiles[i]!.kind === 'path') return false
+        for (let k = -3; k <= 3; k++) if (drop(Math.max(0, Math.min(rows.length - 1, i + k)), side) > 1.4) return true
         return false
       }
-      strip((i) => ({ a: [edge(i), heights[i]! + 0.72], b: [edge(i), heights[i]! + 0.4], ua: 0, ub: 0.32, n: out(i) }), 2, rail)
+      ribbon.strip(PAD, last, (i) => ({ a: pos(i, w(i), 0.72), b: pos(i, w(i), 0.4), ua: 0, ub: 0.32, n: out(i) }), look, PART.rail, rail)
     }
-
-    const g = new BufferGeometry()
-    g.setAttribute('position', new Float32BufferAttribute(position, 3))
-    g.setAttribute('normal', new Float32BufferAttribute(normal, 3))
-    g.setAttribute('aRoad', new Float32BufferAttribute(road, 2))
-    g.setAttribute('aKind', new Float32BufferAttribute(kinds, 4))
-    g.setAttribute('aSlope', new Float32BufferAttribute(slope, 3))
-    g.setIndex(index)
     const group = new Group()
-    group.add(new Mesh(g, this.material))
+    group.add(new Mesh(ribbon.geometry(), this.material))
 
     // Lamps down the left, where the shader lights the road; reflectors down both sides
     const lamps: Matrix4[] = []
@@ -212,15 +224,14 @@ export class Road {
       return new Matrix4().compose(new Vector3(x, heights[i]!, -z), new Quaternion().setFromAxisAngle(up, Math.atan2(rows[i]!.h[0], rows[i]!.h[1]) * -1), new Vector3(1, 1, 1))
     }
     for (let i = PAD; i < last; i++) {
-      if (inside[i]) continue
+      if (inside[i] || mouth[i]![0] < 0) continue
       const row = from + i
-      if (row % (LAMP_GAP / ROW) === LAMP_GAP / ROW / 2 && lit[i]) lamps.push(stand(i, -widths[i]! / 2 - 0.35))
-      if (row % 10 === 0) posts.push(stand(i, -widths[i]! / 2 - 0.2), stand(i, widths[i]! / 2 + 0.2))
+      if (row % (LAMP_GAP / ROW) === LAMP_GAP / ROW / 2 && lit[i]) lamps.push(stand(i, -widths[i]! / 2 - (bridge[i] ? 0.15 : 0.35)))
+      if (row % 10 === 0 && !bridge[i]) posts.push(stand(i, -widths[i]! / 2 - 0.2), stand(i, widths[i]! / 2 + 0.2))
     }
     for (const [geometry, material, at] of [[this.pole, this.dark, lamps], [this.head, this.bulb, lamps], [this.post, this.reflector, posts]] as const) {
       if (!at.length) continue
-      const mesh = new InstancedMesh(geometry, material, at.length)
-      at.forEach((m, i) => mesh.setMatrixAt(i, m))
+      const mesh = instanced(geometry, material, at)
       mesh.name = 'outside'
       group.add(mesh)
     }
@@ -234,10 +245,7 @@ export class Road {
           s: rows[i]!.s,
           half: widths[i]! / 2 + 0.9,
           heading: rows[i]!.h,
-          at: (x: number, y: number): [number, number, number] => {
-            const [e, n] = local(right(i, x))
-            return [e, heights[i]! + y, -n]
-          },
+          at: (x: number, y: number) => pos(i, x, y),
         }
       })
       group.add(buildTunnel(sections, { start: !inside[a - 1] || rows[a]!.s === 0, end: !inside[b + 1] || rows[b]!.s === c.length }, this.tunnel))
@@ -249,7 +257,29 @@ export class Road {
     st.heights = heights.slice(PAD, last + 1)
     st.widths = widths.slice(PAD, last + 1)
     st.group = group
+    st.lines = lines
     this.group.add(group)
+    this.sideQueue = this.sideQueue.then(() => this.surround(st, group, lines, nodes, spine)).catch((e) => console.warn('Side streets failed to load', e))
+  }
+
+  private async surround(st: Stretch, group: Group, lines: Line[], nodes: Node[], spine: Spine) {
+    const anchor = st.anchor!
+    const side = await buildSideStreets(lines, nodes, spine, ([e, n]) => offset(anchor, e, n), () => !!st.dropped)
+    if (!side || st.dropped) return
+    const around = sideGroup(side, this.sideMaterials)
+    around.name = 'outside'
+    around.traverse((o) => (o.frustumCulled = false))
+    group.add(around)
+  }
+
+  /** Whether one of the streets round about runs here, so nothing is planted on it */
+  covers(p: LngLat): boolean {
+    for (const { lines, anchor } of this.stretches.values()) {
+      if (!lines) continue
+      const at = localTo(anchor!)(p)
+      if (lines.some((l) => at[0] > l.bounds[0] - 7 && at[1] > l.bounds[1] - 7 && at[0] < l.bounds[2] + 7 && at[1] < l.bounds[3] + 7 && nearestOn(l, at).d < l.profile.width / 2 + 1.5)) return true
+    }
+    return false
   }
 
   follow(at: LngLat, altitude: number, camera: [number, number, number], inside: boolean) {
@@ -268,6 +298,6 @@ export class Road {
   dispose() {
     for (const st of this.stretches.values()) this.drop(st)
     this.stretches.clear()
-    for (const o of [this.material, this.pole, this.head, this.post, this.dark, this.bulb, this.reflector, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
+    for (const o of [this.material, ...this.sideMaterials, this.pole, this.head, this.post, this.dark, this.bulb, this.reflector, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
   }
 }

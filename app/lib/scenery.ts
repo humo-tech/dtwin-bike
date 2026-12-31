@@ -64,7 +64,7 @@ export class Scenery {
     }
   }
 
-  rebuild(map: maplibregl.Map, c: Course, s: number) {
+  rebuild(map: maplibregl.Map, c: Course, s: number, onStreet: (p: LngLat) => boolean) {
     const at = pointAt(c, s)
     const altitude = map.queryTerrainElevation(at) ?? valueAt(c, c.ele, s)
     this.anchor = { at, altitude }
@@ -95,7 +95,7 @@ export class Scenery {
         const metres = (i % 2 ? 1 : -1) * (9 + hash(seed) ** 1.6 * 85)
         if (bore && Math.abs(metres) < 18) continue // they'd stand in it
         const p = offset(side(k * 8, metres), hash(seed + 0.3) * 6, hash(seed + 0.6) * 6)
-        if (!clear(p) || !woods.some((w) => inside(p, w))) continue
+        if (!clear(p) || !woods.some((w) => inside(p, w)) || onStreet(p)) continue
         const pos = place(p)
         const h = 6 + hash(seed + 0.1) * 8
         this.trunks.setMatrixAt(trees, m.compose(pos, q, new Vector3(1, h * 0.3, 1)))

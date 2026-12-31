@@ -1,6 +1,7 @@
 // The streets under a course, from the vector tiles: what kind of road it's on, and where it's in
 // a tunnel or on a bridge (the routers don't say)
 import type { Course, Span } from './course'
+import { makeLine, type Line, type XY } from './crossroads'
 import { direction, offset, type LngLat } from './geo'
 import { profileOf, type Profile } from './roadPath'
 import { N, vectorTile } from './tiles'
@@ -25,14 +26,19 @@ export const localTo = (anchor: LngLat) => {
   return (p: LngLat): [number, number] => [(p[0] - anchor[0]) * lngM, (p[1] - anchor[1]) * LAT_M]
 }
 
-/** The streets near these points, in local metres */
-export async function streetsAround(points: LngLat[], toLocal: (p: LngLat) => [number, number]): Promise<Street[]> {
+interface Way extends Line {
+  cls: string
+}
+
+/** The lines of the streets within `margin` metres of the box round these points */
+export async function linesAround(points: LngLat[], toLocal: (p: LngLat) => XY, margin: number): Promise<Way[]> {
+  const spread = margin > 20 ? points.flatMap((p) => [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([e, n]) => offset(p, e! * margin, n! * margin))) : points
   const keys = new Set(
-    points.map(([lng, lat]) => `${Math.floor(((lng + 180) / 360) * N)}/${Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * N)}`),
+    spread.map(([lng, lat]) => `${Math.floor(((lng + 180) / 360) * N)}/${Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * N)}`),
   )
   const local = points.map(toLocal)
-  const box = [0, 1].map((k) => [Math.min(...local.map((p) => p[k]!)) - 20, Math.max(...local.map((p) => p[k]!)) + 20] as const)
-  const out: Street[] = []
+  const box = [0, 1].map((k) => [Math.min(...local.map((p) => p[k]!)) - margin, Math.max(...local.map((p) => p[k]!)) + margin] as const)
+  const out: Way[] = []
   for (const key of keys) {
     const [x, y] = key.split('/').map(Number) as [number, number]
     const layer = (await vectorTile(x, y)).layers.transportation
@@ -44,25 +50,66 @@ export async function streetsAround(points: LngLat[], toLocal: (p: LngLat) => [n
     for (let i = 0; i < layer.length; i++) {
       const f = layer.feature(i)
       const cls = String(f.properties.class)
-      const profile = f.type === 2 ? profileOf(cls, String(f.properties.subclass ?? ''), String(f.properties.surface ?? '')) : undefined
-      if (!profile) continue
+      const known = f.type === 2 ? profileOf(cls, String(f.properties.subclass ?? ''), String(f.properties.surface ?? '')) : undefined
+      if (!known) continue
+      // One half of a divided road: lanes to mark off, but nobody coming the other way
+      const profile: Profile = known.kind === 'main' && f.properties.oneway ? { ...known, kind: 'street' } : known
       const brunnel = f.properties.brunnel === 'tunnel' || f.properties.brunnel === 'bridge' ? f.properties.brunnel : undefined
-      // City streets have motorways and station passages under them: take those only when nothing else fits
-      const doubt = brunnel === 'tunnel' ? (cls === 'motorway' || cls === 'path' ? 6 : 2) : 0
       for (const line of f.loadGeometry()) {
-        const pts = line.map((p) => toLocal(lngLat(p.x, p.y)))
-        for (let j = 1; j < pts.length; j++) {
-          const a = pts[j - 1]!
-          const b = pts[j]!
-          const bounds: Street['bounds'] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
+        for (const part of clip(line, layer.extent)) {
+          const way = makeLine(part.map((p) => toLocal(lngLat(p[0], p[1]))), profile, brunnel)
+          const { bounds } = way
           if (bounds[2] < box[0]![0] || bounds[0] > box[0]![1] || bounds[3] < box[1]![0] || bounds[1] > box[1]![1]) continue
-          out.push({ a, b, cls, profile, brunnel, doubt, bounds })
+          out.push({ ...way, cls })
         }
       }
     }
   }
   return out
 }
+
+/** The parts of a line in its own tile: past the edge, the next tile has it too */
+export function clip(line: { x: number; y: number }[], extent: number): XY[][] {
+  const out: XY[][] = []
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1]!
+    const b = line[i]!
+    let from = 0
+    let to = 1
+    for (const k of ['x', 'y'] as const) {
+      const d = b[k] - a[k]
+      if (d === 0) {
+        if (a[k] < 0 || a[k] > extent) to = -1
+        continue
+      }
+      const [p, q] = [-a[k] / d, (extent - a[k]) / d]
+      from = Math.max(from, Math.min(p, q))
+      to = Math.min(to, Math.max(p, q))
+    }
+    if (from >= to) continue
+    const at = (t: number): XY => [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t]
+    const last = out.at(-1)
+    const start = at(from)
+    if (last && from === 0 && last.at(-1)![0] === start[0] && last.at(-1)![1] === start[1]) last.push(at(to))
+    else out.push([start, at(to)])
+  }
+  return out
+}
+
+/** The same, a segment at a time */
+export function segmentsOf(ways: Way[]): Street[] {
+  return ways.flatMap(({ pts, cls, profile, brunnel }) => {
+    // City streets have motorways and station passages under them: take those only when nothing else fits
+    const doubt = brunnel === 'tunnel' ? (cls === 'motorway' || cls === 'path' ? 6 : 2) : 0
+    return pts.slice(1).map((b, i): Street => {
+      const a = pts[i]!
+      return { a, b, cls, profile, brunnel, doubt, bounds: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] }
+    })
+  })
+}
+
+/** The streets near these points, in local metres */
+export const streetsAround = async (points: LngLat[], toLocal: (p: LngLat) => XY) => segmentsOf(await linesAround(points, toLocal, 20))
 
 /** The street the course is on here: the nearest that runs the same way */
 export function streetAt(streets: Street[], p: [number, number], [e, n]: [number, number]): Street | undefined {

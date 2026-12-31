@@ -6,7 +6,7 @@ import { encodeRide, type Sample } from '~/lib/fit'
 import { HeartRateMonitor, PowerMeter, Trainer, hasWebBluetooth, type TrainerData } from '~/lib/ftms'
 import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
-import { createMap, maplibregl, showCourse } from '~/lib/map'
+import { createMap, maplibregl, showCourse, slimRoads } from '~/lib/map'
 import { nextSpeed } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { riderLayer } from '~/lib/riderLayer'
@@ -269,7 +269,7 @@ function start(c: Course) {
     if (Math.abs(s - builtS) > 60 || now - builtAt > 3000) {
       builtS = s
       builtAt = now
-      layer.scenery.rebuild(map!, c, s)
+      layer.scenery.rebuild(map!, c, s, (p) => layer.road.covers(p))
       layer.city.update(pointAt(c, s))
     }
     const to = pathHeading(c, s)
@@ -357,6 +357,7 @@ onMounted(async () => {
     showCourse(map!, c, true)
     // The road itself is ours; the map's line only shows the way in the distance
     map!.setPaintProperty('course-glow', 'line-opacity', 0.18)
+    slimRoads(map!, c.points[0]![1])
     start(c)
   })
   window.addEventListener('keydown', onKey)

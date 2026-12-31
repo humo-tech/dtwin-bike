@@ -154,6 +154,20 @@ export function createMap(container: HTMLElement, options: Partial<maplibregl.Ma
   })
 }
 
+/** Metres as a line width, right at every zoom */
+const metres = (m: number, lat: number) => {
+  const at = (z: number) => (m * 512 * 2 ** z) / (40_075_017 * Math.cos((lat * Math.PI) / 180))
+  return ['interpolate', ['exponential', 2], ['zoom'], 10, at(10), 22, at(22)] as unknown as ExpressionSpecification
+}
+
+/** For the ride: the map's streets no wider than ours, which are laid over them near by */
+export function slimRoads(map: maplibregl.Map, lat: number) {
+  for (const [id, wide, color] of [['minor', 3.6, '#30325a'], ['secondary', 6, '#363861'], ['primary', 7.6, '#3e3c68']] as const) {
+    map.setPaintProperty(id, 'line-width', metres(wide, lat))
+    map.setPaintProperty(id, 'line-color', color)
+  }
+}
+
 /** The parts of a run that aren't in a tunnel */
 function open(c: Course, r: { from: number; to: number; color: string }) {
   const out: (typeof r)[] = []
