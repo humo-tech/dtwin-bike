@@ -23,7 +23,7 @@ pnpm test && pnpm typecheck
 | --- | --- |
 | ベクトルタイル | [OpenFreeMap](https://openfreemap.org)（OpenStreetMap / OpenMapTiles スキーマ）。スタイルは `app/lib/map.ts` |
 | 地形・標高 | [Mapterhorn](https://mapterhorn.com)（日本は国土地理院の 1 / 5 / 10 m DEM） |
-| 経路 | [BRouter](https://brouter.de)、失敗時は FOSSGIS の OSRM（bike）。どちらも公共サーバーなので、多人数に公開するなら自前で立てる |
+| 経路 | [BRouter](https://brouter.de) の `moped`（車道のみ、自動車専用道は避ける）。つながらなければ `fastbike`、FOSSGIS の OSRM（bike）の順。どちらも公共サーバーなので、多人数に公開するなら自前で立てる |
 
 勾配は 10 m ごとに標高を取り、ならして求める（`app/lib/course.ts`）。DEM は地表の高さなので、橋とトンネルは両端を直線で結ぶ。橋とトンネルの場所は、どのルートでもベクトルタイルの道路（`brunnel`）と突き合わせて判定する（`streets.ts`）。
 

@@ -1,7 +1,7 @@
 // The streets under a course, from the vector tiles: what kind of road it's on, and where it's in
 // a tunnel or on a bridge (the routers don't say)
 import type { Course, Span } from './course'
-import { direction, type LngLat } from './geo'
+import { direction, offset, type LngLat } from './geo'
 import { profileOf, type Profile } from './roadPath'
 import { N, vectorTile } from './tiles'
 
@@ -12,6 +12,8 @@ export interface Street {
   a: [number, number]
   b: [number, number]
   profile: Profile
+  /** OpenMapTiles' class */
+  cls: string
   brunnel?: 'tunnel' | 'bridge'
   /** Metres this street is held to be further off than it is */
   doubt: number
@@ -54,7 +56,7 @@ export async function streetsAround(points: LngLat[], toLocal: (p: LngLat) => [n
           const b = pts[j]!
           const bounds: Street['bounds'] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
           if (bounds[2] < box[0]![0] || bounds[0] > box[0]![1] || bounds[3] < box[1]![0] || bounds[1] > box[1]![1]) continue
-          out.push({ a, b, profile, brunnel, doubt, bounds })
+          out.push({ a, b, cls, profile, brunnel, doubt, bounds })
         }
       }
     }
@@ -82,6 +84,33 @@ export function streetAt(streets: Street[], p: [number, number], [e, n]: [number
     }
   }
   return best
+}
+
+const NUDGE_M = 200
+
+/** The nearest spot on a through road, or the point itself if there's none within reach */
+export async function ontoRoad(p: LngLat): Promise<LngLat> {
+  const local = localTo(p)
+  const corners = [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([e, n]) => offset(p, e! * NUDGE_M, n! * NUDGE_M))
+  const streets = await streetsAround([p, ...corners], local)
+  for (const classes of [['tertiary', 'secondary', 'primary', 'trunk'], ['minor']]) {
+    let best: [number, number] | undefined
+    let least = NUDGE_M
+    for (const { a, b, cls, brunnel } of streets) {
+      if (brunnel || !classes.includes(cls)) continue
+      const dx = b[0] - a[0]
+      const dy = b[1] - a[1]
+      const t = Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / (dx * dx + dy * dy || 1)))
+      const at: [number, number] = [a[0] + dx * t, a[1] + dy * t]
+      const d = Math.hypot(...at)
+      if (d < least) {
+        least = d
+        best = at
+      }
+    }
+    if (best) return offset(p, ...best)
+  }
+  return p
 }
 
 /** Runs of true, as metres along: gaps up to `gap` closed, runs under `least` dropped */

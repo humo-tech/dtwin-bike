@@ -5,7 +5,7 @@ import { spansOf, streetAt, type Street } from '../app/lib/streets'
 import { arch } from '../app/lib/tunnel'
 
 const street = (y: number, brunnel?: Street['brunnel'], doubt = 0): Street => ({
-  a: [0, y], b: [100, y], brunnel, doubt, profile: { kind: 'main', width: 8 }, bounds: [0, y, 100, y],
+  a: [0, y], b: [100, y], brunnel, doubt, cls: 'primary', profile: { kind: 'main', width: 8 }, bounds: [0, y, 100, y],
 })
 
 it('takes the tunnel when the course is in it, and the street when it runs over one', () => {

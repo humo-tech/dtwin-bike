@@ -19,6 +19,7 @@ const savedId = ref<string>()
 const justSaved = ref(false)
 const busy = ref('')
 const error = ref('')
+const notice = ref('')
 const savedRoutes = shallowRef<SavedRoute[]>([])
 const savedRides = shallowRef<SavedRide[]>([])
 const garmin = reactive({ configured: false, open: false, list: [] as { id: number; name: string; date: string; metres?: number }[] })
@@ -64,6 +65,7 @@ async function run(label: string, job: (signal: AbortSignal) => Promise<void>) {
   const mine = (work = new AbortController())
   busy.value = label
   error.value = ''
+  notice.value = ''
   try {
     await job(mine.signal)
   } catch (e) {
@@ -80,6 +82,7 @@ function edit(points: LngLat[]) {
   if (points.length < 2) {
     work?.abort()
     busy.value = ''
+    notice.value = ''
     show(undefined)
     return
   }
@@ -87,7 +90,9 @@ function edit(points: LngLat[]) {
     // Lets a burst of clicks settle, and spares the public routing servers
     await new Promise((r) => setTimeout(r, 350))
     signal.throwIfAborted()
-    show(await buildCourse(await findRoute(points, signal), signal))
+    const { line, onRoads } = await findRoute(points, signal)
+    show(await buildCourse(line, signal))
+    if (!onRoads) notice.value = '車道だけではつながらなかったので、自転車向けの経路にしました。歩道や細い道を通ることがあります。経由点を車道の上に動かすと直ることがあります。'
   })
 }
 
@@ -179,6 +184,7 @@ function open(r: SavedRoute) {
   work?.abort()
   busy.value = ''
   error.value = ''
+  notice.value = ''
   waypoints.value = r.waypoints
   name.value = r.name
   savedId.value = r.id
@@ -280,6 +286,7 @@ onBeforeUnmount(() => {
       </section>
 
       <p v-if="busy" class="muted" role="status">{{ busy }}</p>
+      <p v-if="notice" class="muted" role="status">{{ notice }}</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
 
       <section>
