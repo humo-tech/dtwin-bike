@@ -482,36 +482,47 @@ onBeforeUnmount(() => {
         <div><b>{{ clock }}</b><small>{{ isLoop ? `${hud.lap} 周目` : `残り ${((course.length - hud.s) / 1000).toFixed(1)} km` }}</small></div>
       </div>
 
-      <div class="panel controls">
-        <div class="row">
-          <NuxtLink class="button" to="/">← ルート</NuxtLink>
-          <button class="primary" @click="toggle">{{ running ? '一時停止' : hud.odo ? '再開' : 'スタート' }}</button>
-          <button v-if="hud.odo" @click="finish">終了</button>
+      <div class="controls">
+        <div class="panel">
+          <div class="row">
+            <NuxtLink class="button" to="/">← ルート</NuxtLink>
+            <button class="primary" @click="toggle">{{ running ? '一時停止' : hud.odo ? '再開' : 'スタート' }}</button>
+            <button v-if="hud.odo" @click="finish">終了</button>
+          </div>
+          <p v-if="!trainerName && meterName" class="muted">パワーメーターで走行（負荷は変わりません）</p>
+          <p v-else-if="!trainerName" class="muted">デモ走行 {{ demoPower }} W（↑ / ↓ で変更）</p>
+          <p v-else-if="!controllable" class="muted">パワーの読み取りのみ（負荷は変えられません）</p>
+          <p v-if="error" class="error" role="alert">{{ error }}</p>
         </div>
-        <div class="row">
+
+        <!-- Back on a pause, which is also what a lost trainer brings about -->
+        <section v-if="!running" class="panel" aria-labelledby="before">
+          <h2 id="before">走る前の準備</h2>
           <button :disabled="!bluetooth" @click="toggleTrainer">{{ trainerName ? `✓ ${trainerName}` : 'トレーナー接続' }}</button>
           <button :disabled="!bluetooth" @click="toggleMeter">{{ meterName ? `✓ ${meterName}` : 'パワーメーター接続' }}</button>
           <button :disabled="!bluetooth" @click="toggleHeart">{{ hrName ? `✓ ${hrName}` : '心拍計接続' }}</button>
-        </div>
-        <p v-if="!bluetooth" class="muted">Bluetooth 接続には Chrome / Edge が必要です</p>
-        <p v-if="!trainerName && meterName" class="muted">パワーメーターで走行中（負荷は変わりません）</p>
-        <p v-else-if="!trainerName" class="muted">デモ走行 {{ demoPower }} W（↑ / ↓ で変更）</p>
-        <p v-else-if="!controllable" class="muted">パワーの読み取りのみ（負荷は変えられません）</p>
-        <div class="row" role="group" aria-label="カメラ">
-          <button v-for="(c, k) in CAMERAS" :key="k" :aria-pressed="camera === k" @click="camera = k">{{ c.label }}</button>
-        </div>
-        <div class="row" role="group" aria-label="時間帯">
-          <button v-for="(k, name) in SKIES" :key="name" :aria-pressed="settings.sky === name" @click="settings.sky = name">{{ k.label }}</button>
-        </div>
-        <details>
-          <summary>設定</summary>
-          <label>体重 <input v-model.number="settings.rider" type="number" min="30" max="200" /> kg</label>
-          <label>バイク <input v-model.number="settings.bike" type="number" min="4" max="40" /> kg</label>
-          <label>勾配の再現度 {{ settings.difficulty }}%<input v-model.number="settings.difficulty" type="range" min="0" max="100" step="10" /></label>
-          <label>疾走感 {{ settings.thrill }}%<input v-model.number="settings.thrill" type="range" min="0" max="100" step="10" /></label>
-          <label v-if="canSpeak"><input v-model="settings.coach" type="checkbox" /> AI コーチの声がけ</label>
-        </details>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
+          <p v-if="!bluetooth" class="muted">Bluetooth 接続には Chrome / Edge が必要です</p>
+          <div class="row">
+            <label>体重 <input v-model.number="settings.rider" type="number" min="30" max="200" /> kg</label>
+            <label>バイク <input v-model.number="settings.bike" type="number" min="4" max="40" /> kg</label>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="view">
+          <h2 id="view">表示と設定</h2>
+          <div class="row" role="group" aria-label="カメラ">
+            <button v-for="(c, k) in CAMERAS" :key="k" :aria-pressed="camera === k" @click="camera = k">{{ c.label }}</button>
+          </div>
+          <div class="row" role="group" aria-label="時間帯">
+            <button v-for="(k, name) in SKIES" :key="name" :aria-pressed="settings.sky === name" @click="settings.sky = name">{{ k.label }}</button>
+          </div>
+          <details>
+            <summary>走りの設定</summary>
+            <label>勾配の再現度 {{ settings.difficulty }}%<input v-model.number="settings.difficulty" type="range" min="0" max="100" step="10" /></label>
+            <label>疾走感 {{ settings.thrill }}%<input v-model.number="settings.thrill" type="range" min="0" max="100" step="10" /></label>
+            <label v-if="canSpeak"><input v-model="settings.coach" type="checkbox" /> AI コーチの声がけ</label>
+          </details>
+        </section>
       </div>
 
       <MiniMap class="corner" :course="course" :at="hud.s" />
@@ -543,10 +554,12 @@ p { margin: 0; }
 .stats b { font-size: 26px; font-variant-numeric: tabular-nums; min-width: 2.2ch; text-align: center; }
 .stats .hero b { font-size: 44px; color: var(--accent); min-width: 3ch; }
 .stats small { color: var(--ink-2); font-size: 11px; }
-.controls { position: absolute; top: 120px; left: 14px; padding: 12px; width: 270px; display: grid; gap: 8px; }
+.controls { position: absolute; top: 14px; left: 14px; width: 270px; max-height: calc(100% - 160px); overflow-y: auto; display: grid; gap: 8px; }
+.controls > .panel { padding: 12px; display: grid; gap: 8px; }
+.controls h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.controls input[type='number'] { width: 58px; }
 .controls [aria-pressed='true'] { border-color: var(--accent); }
 details label { display: block; margin-top: 8px; }
-details input[type='number'] { width: 70px; }
 details input[type='range'] { width: 100%; }
 /* Just above the profile: both say where you are */
 .corner { position: absolute; right: 14px; bottom: 138px; }
@@ -555,6 +568,10 @@ details input[type='range'] { width: 100%; }
 .line { position: absolute; bottom: 146px; left: 50%; transform: translateX(-50%); max-width: min(620px, 100vw - 456px); padding: 8px 18px; font-size: 17px; }
 .center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 22px 28px; display: grid; gap: 14px; }
 .center h2 { margin: 0; }
+/* Under the figures, where there's no room beside them */
+@media (max-width: 1240px) {
+  .controls { top: 100px; max-height: calc(100% - 246px); }
+}
 @media (max-width: 900px) {
   .stats { gap: 12px; padding: 8px 12px; }
   .stats b { font-size: 18px; }
