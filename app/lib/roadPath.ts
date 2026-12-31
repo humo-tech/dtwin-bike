@@ -56,13 +56,17 @@ export function pathAt(c: Course, s: number): LngLat {
 /** East/north unit vector along the rounded line */
 export const pathHeading = (c: Course, s: number) => direction(pathAt(c, Math.max(0, s - 1.5)), pathAt(c, Math.min(c.length, s + 1.5)))
 
+/** Cross-sections over which a tunnel's road eases into the road outside */
+export const EASE = 30 // rows
+
 /**
  * The road's height, from the ground across it (one list per cross-section) and the course's own
  * profile: never under the ground, even along, and up in the air only where the course is well
- * clear of the ground, on a bridge.
+ * clear of the ground, on a bridge. In a tunnel the ground overhead doesn't count: there it's the
+ * course's profile, eased into the road outside.
  */
-export function roadHeights(across: number[][], course: number[]): number[] {
-  const top = across.map((g) => Math.max(...g))
+export function roadHeights(across: number[][], course: number[], inside: boolean[] = []): number[] {
+  const top = across.map((g, i) => (inside[i] ? -Infinity : Math.max(...g)))
   const at = (v: number[], i: number) => v[Math.min(v.length - 1, Math.max(0, i))]!
   const REACH = 4
   // The highest within reach, then an average over the same reach: that can't dip below the ground
@@ -71,12 +75,34 @@ export function roadHeights(across: number[][], course: number[]): number[] {
     for (let k = -REACH; k <= REACH; k++) m = Math.max(m, at(top, i + k))
     return m
   })
-  return high.map((_, i) => {
+  const out = high.map((_, i) => {
+    if (inside[i]) return course[i]!
     let sum = 0
-    for (let k = -REACH; k <= REACH; k++) sum += at(high, i + k)
-    const ground = sum / (REACH * 2 + 1)
+    let n = 0
+    for (let k = -REACH; k <= REACH; k++) {
+      const h = at(high, i + k)
+      if (h === -Infinity) continue
+      sum += h
+      n++
+    }
+    const ground = sum / n
     const gap = course[i]! - ground
     const t = Math.min(1, Math.max(0, (gap - 2.5) / 2.5))
     return ground + gap * t * t * (3 - 2 * t)
+  })
+  return out.map((h, i) => {
+    if (!inside[i]) return h
+    let shift = 0
+    for (const way of [-1, 1]) {
+      for (let d = 1; d < EASE; d++) {
+        const j = i + d * way
+        if (j < 0 || j >= out.length) break
+        if (inside[j]) continue
+        const t = 1 - d / EASE
+        shift += (out[j]! - course[j]!) * t * t * (3 - 2 * t)
+        break
+      }
+    }
+    return h + shift
   })
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Plan: click out a route on real roads, or bring one in, see its slopes, and keep it
-import { makeCourse, pointAt, resample, type Course, type Span } from '~/lib/course'
-import { sampleElevation } from '~/lib/dem'
+import { buildCourse } from '~/lib/buildCourse'
+import { pointAt, type Course } from '~/lib/course'
 import { encodeRide, readFitTrack } from '~/lib/fit'
 import type { LngLat } from '~/lib/geo'
 import { download, readGpx, writeGpx } from '~/lib/gpx'
@@ -73,13 +73,6 @@ async function run(label: string, job: (signal: AbortSignal) => Promise<void>) {
   }
 }
 
-async function build(line: LngLat[], spans: Span[], signal: AbortSignal) {
-  const r = resample(line)
-  const ele = await sampleElevation(r.points, r.length)
-  signal.throwIfAborted()
-  return makeCourse(r, ele, spans)
-}
-
 function edit(points: LngLat[]) {
   waypoints.value = points
   savedId.value = undefined
@@ -94,8 +87,7 @@ function edit(points: LngLat[]) {
     // Lets a burst of clicks settle, and spares the public routing servers
     await new Promise((r) => setTimeout(r, 350))
     signal.throwIfAborted()
-    const { line, spans } = await findRoute(points, signal)
-    show(await build(line, spans, signal))
+    show(await buildCourse(await findRoute(points, signal), signal))
   })
 }
 
@@ -106,7 +98,7 @@ function reset() {
 }
 
 function adopt(track: { line: LngLat[]; name?: string }, fallback: string, signal: AbortSignal) {
-  return build(track.line, [], signal).then((c) => {
+  return buildCourse(track.line, signal).then((c) => {
     waypoints.value = []
     savedId.value = undefined
     drawMarkers()

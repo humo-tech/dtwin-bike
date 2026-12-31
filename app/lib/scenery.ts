@@ -89,9 +89,11 @@ export class Scenery {
     const woods = woodsIn(map)
     let trees = 0
     for (let k = Math.ceil(from / 8); k * 8 <= to; k++) {
+      const bore = c.tunnels?.some(([a, b]) => k * 8 > a - 12 && k * 8 < b + 12)
       for (let i = 0; i < 10 && trees < MAX_TREES; i++) {
         const seed = k * 10 + i
         const metres = (i % 2 ? 1 : -1) * (9 + hash(seed) ** 1.6 * 85)
+        if (bore && Math.abs(metres) < 18) continue // they'd stand in it
         const p = offset(side(k * 8, metres), hash(seed + 0.3) * 6, hash(seed + 0.6) * 6)
         if (!clear(p) || !woods.some((w) => inside(p, w))) continue
         const pos = place(p)

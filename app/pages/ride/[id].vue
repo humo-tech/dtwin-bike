@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Ride: the trainer's power moves you along the route, and the route's slope goes back to it
-import { headingAt, pointAt, valueAt, type Course } from '~/lib/course'
+import { buildCourse } from '~/lib/buildCourse'
+import { headingAt, pointAt, tunnelAt, valueAt, type Course } from '~/lib/course'
 import { encodeRide, type Sample } from '~/lib/fit'
 import { HeartRateMonitor, Trainer, hasWebBluetooth, type TrainerData } from '~/lib/ftms'
 import { direction, distance, offset } from '~/lib/geo'
@@ -30,6 +31,8 @@ const bluetooth = ref(false)
 const trainerName = ref('')
 const controllable = ref(false)
 const hrName = ref('')
+/** Counts the times out of a tunnel into the light */
+const flash = ref(0)
 const demoPower = ref(180)
 const camera = ref<CameraName>('chase')
 const settings = reactive({ rider: 70, bike: 9, difficulty: 100 })
@@ -158,6 +161,7 @@ function start(c: Course) {
   let sampleAt = 0
   let savedAt = 0
   let gradeAt = 0
+  let wasInside = false
   let builtAt = -Infinity
   let builtS = -Infinity
 
@@ -243,7 +247,11 @@ function start(c: Course) {
     heading = l > 0.01 ? [h[0] / l, h[1] / l] : to
     lean += (Math.max(-0.35, Math.min(0.35, turn * v * 0.08)) - lean) * soft(3)
 
-    const want = CAMERAS[camera.value]
+    // No room for a drone in a tunnel: it comes down behind the rider on the way in
+    const bore = c.tunnels?.find(([a, b]) => s > a - Math.max(50, v * 5) && s < b + 12)
+    const view = bore && camera.value === 'drone' ? 'chase' : camera.value
+    const want = { ...CAMERAS[view] }
+    if (bore && view === 'chase') Object.assign(want, { back: 9, up: 2.7 })
     const k = soft(2.5)
     cam = { back: cam.back + (want.back - cam.back) * k, up: cam.up + (want.up - cam.up) * k, ahead: cam.ahead + (want.ahead - cam.ahead) * k }
     // In a bend it closes up, before the corner comes between
@@ -251,16 +259,23 @@ function start(c: Course) {
     bend += (0.5 + 0.5 * Math.max(0, before[0] * to[0] + before[1] * to[1]) - bend) * soft(4)
     // Close behind, the camera keeps to the road already ridden, clear of the corner buildings
     const straight = offset(at, -heading[0] * cam.back, -heading[1] * cam.back)
-    const from = camera.value === 'chase' && s > cam.back ? onRoad(s - cam.back * bend) : straight
+    const trail = s - cam.back * bend
+    const from = (view === 'chase' || bore) && trail > 0 ? onRoad(trail) : straight
+    const inside = !!bore && trail > 0 && !!tunnelAt(c, trail) && layer.road.heightAt(trail) !== undefined
+    if (wasInside && !inside) flash.value++
+    wasInside = inside
     // The chase camera looks past the rider, so they stay in the middle
     const past = direction(from, at)
-    const aim = camera.value === 'chase' ? [past[0] * 0.8 + heading[0] * 0.2, past[1] * 0.8 + heading[1] * 0.2] : heading
+    const aim = view === 'chase' ? [past[0] * 0.8 + heading[0] * 0.2, past[1] * 0.8 + heading[1] * 0.2] : heading
     const target = offset(at, aim[0]! * cam.ahead, aim[1]! * cam.ahead)
     // Never under a hillside
-    const eye = Math.max(ground + cam.up, (terrainAt(from) ?? ground) + Math.min(cam.up, 3))
-    layer.state = { visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: [(from[0] - at[0]) * 111_195 * Math.cos((at[1] * Math.PI) / 180), eye - ground, -(from[1] - at[1]) * 111_195], lean, crank, wheel }
+    const deck = layer.road.heightAt(Math.max(0, trail)) ?? ground
+    const eye = bore ? deck + Math.min(cam.up, 3.2) : Math.max(ground + cam.up, (terrainAt(from) ?? ground) + Math.min(cam.up, 3))
     const rise = ((layer.road.heightAt(Math.min(c.length, s + cam.ahead)) ?? terrainAt(target) ?? ground) - ground) * 0.6
-    map!.jumpTo(map!.calculateCameraOptionsFromTo(new maplibregl.LngLat(...from), eye, new maplibregl.LngLat(...target), ground + Math.min(rise, eye - ground - 0.5)))
+    const sight = ground + Math.min(rise, eye - ground - 0.5)
+    const near = (p: [number, number], y: number): [number, number, number] => [(p[0] - at[0]) * 111_195 * Math.cos((at[1] * Math.PI) / 180), y - ground!, -(p[1] - at[1]) * 111_195]
+    layer.state = { visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, crank, wheel }
+    map!.jumpTo(map!.calculateCameraOptionsFromTo(new maplibregl.LngLat(...from), eye, new maplibregl.LngLat(...target), sight))
     map!.triggerRepaint()
 
     if (now - hudAt > 200) {
@@ -293,11 +308,20 @@ onMounted(async () => {
   }
   const found = await routes.get(String(useRoute().params.id))
   if (!found) return void (missing.value = true)
+  if (!found.course.tunnels) {
+    // Saved before tunnels and bridges were looked up: its slopes go over the hills
+    try {
+      found.course = await buildCourse(found.course.points)
+      await routes.put(found)
+    } catch (e) {
+      console.warn('Could not look up tunnels', e)
+    }
+  }
   route.value = found
   const c = found.course
   map = createMap(el.value!, { center: c.points[0], zoom: 16, pitch: 70, interactive: false, centerClampedToGround: false, fadeDuration: 0 })
   map.once('load', () => {
-    showCourse(map!, c)
+    showCourse(map!, c, true)
     // The road itself is ours; the map's line only shows the way in the distance
     map!.setPaintProperty('course-glow', 'line-opacity', 0.18)
     start(c)
@@ -329,6 +353,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="fill">
     <div ref="el" class="fill" />
+    <div v-if="flash" :key="flash" class="fill flash" />
 
     <p v-if="missing" class="panel center">このルートは見つかりません。<NuxtLink to="/">戻る</NuxtLink></p>
 
@@ -384,6 +409,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.flash { background: #ffb08c; opacity: 0; pointer-events: none; animation: flash 0.9s ease-out; }
+@keyframes flash { from { opacity: 0.85; } }
+@media (prefers-reduced-motion: reduce) { .flash { display: none; } }
 p { margin: 0; }
 .stats { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 22px; padding: 8px 22px; align-items: end; white-space: nowrap; }
 .stats div { display: grid; justify-items: center; line-height: 1.1; }

@@ -3,9 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { makeCourse, pointAt, resample, valueAt } from '../app/lib/course'
 import { encodeRide, readFitTrack, type Sample } from '../app/lib/fit'
 import { parseIndoorBikeData } from '../app/lib/ftms'
-import { cumulative, distance, offset, type LngLat } from '../app/lib/geo'
+import { distance, offset, type LngLat } from '../app/lib/geo'
 import { nextSpeed } from '../app/lib/physics'
-import { parseBRouter } from '../app/lib/routing'
 import { Decoder, Stream } from '@garmin/fitsdk'
 
 const A: LngLat = [139.1, 35.23]
@@ -51,23 +50,6 @@ it('reads FTMS indoor bike data', () => {
   v.setUint16(4, 180, true)
   v.setInt16(6, 215, true)
   expect(parseIndoorBikeData(v)).toEqual({ speed: 30.5, cadence: 90, power: 215 })
-})
-
-it('finds bridges and tunnels in BRouter messages', () => {
-  const line = [0, 100, 200, 300, 400].map((e) => offset(A, e, 0).map((v) => Math.round(v * 1e6) / 1e6) as LngLat)
-  const row = (i: number, tags: string) => [String(Math.round(line[i]![0] * 1e6)), String(Math.round(line[i]![1] * 1e6)), tags]
-  const { spans } = parseBRouter({
-    features: [
-      {
-        geometry: { coordinates: line },
-        properties: {
-          messages: [['Longitude', 'Latitude', 'WayTags'], row(1, 'highway=primary'), row(2, 'highway=primary tunnel=yes'), row(3, 'highway=primary bridge=yes'), row(4, 'highway=primary bridge=no')],
-        },
-      },
-    ],
-  })
-  const cum = cumulative(line)
-  expect(spans).toEqual([[cum[1], cum[3]]])
 })
 
 describe('FIT', () => {

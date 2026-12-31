@@ -25,11 +25,11 @@ pnpm test && pnpm typecheck
 | 地形・標高 | [Mapterhorn](https://mapterhorn.com)（日本は国土地理院の 1 / 5 / 10 m DEM） |
 | 経路 | [BRouter](https://brouter.de)、失敗時は FOSSGIS の OSRM（bike）。どちらも公共サーバーなので、多人数に公開するなら自前で立てる |
 
-勾配は 10 m ごとに標高を取り、ならして求める（`app/lib/course.ts`）。DEM は地表の高さなので、BRouter の経路では橋とトンネルの両端を直線で結ぶ。GPX / FIT と OSRM の経路には橋・トンネルの情報がなく、その区間の勾配は実際と異なる。
+勾配は 10 m ごとに標高を取り、ならして求める（`app/lib/course.ts`）。DEM は地表の高さなので、橋とトンネルは両端を直線で結ぶ。橋とトンネルの場所は、どのルートでもベクトルタイルの道路（`brunnel`）と突き合わせて判定する（`streets.ts`）。
 
 ## 街並み
 
-ライド中の建物は、OpenStreetMap の形と高さから Three.js で組み立てる（`app/lib/city.ts`、`cityMesh.ts`、`cityShader.ts`）。窓明かり・店先・看板・瓦屋根は形と高さから決めた想像で、実在の店や外観ではない。走る道も Three.js で、幅と車線は OSM の道路種別から決め、路肩・ガードレール・街灯を付ける（`road.ts`、`roadPath.ts`、`roadShader.ts`）。路肩の光るラインは勾配の色。ほかの道・地形・水面・地名は MapLibre が描く。木は OSM の森林の中に立つ（`scenery.ts`）。
+ライド中の建物は、OpenStreetMap の形と高さから Three.js で組み立てる（`app/lib/city.ts`、`cityMesh.ts`、`cityShader.ts`）。窓明かり・店先・看板・瓦屋根は形と高さから決めた想像で、実在の店や外観ではない。走る道も Three.js で、幅と車線は OSM の道路種別から決め、路肩・ガードレール・街灯を付ける（`road.ts`、`roadPath.ts`、`roadShader.ts`）。路肩の光るラインは勾配の色。トンネルは内部も描く（`tunnel.ts`。MapLibre のカメラは地中に入れないので、中では Three.js だけで画面を描く）。ほかの道・地形・水面・地名は MapLibre が描く。木は OSM の森林の中に立つ（`scenery.ts`）。
 
 ## Garmin 連携（2026 年 12 月時点）
 

@@ -1,5 +1,5 @@
 // A cyclist on the map, in Three.js, sharing MapLibre's WebGL context and depth buffer
-import { BoxGeometry, CapsuleGeometry, Camera, Color, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Matrix4, Mesh, MeshStandardMaterial, Scene, SphereGeometry, TorusGeometry, Vector3, WebGLRenderer } from 'three'
+import { BoxGeometry, CapsuleGeometry, Camera, Color, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Matrix4, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene, SphereGeometry, TorusGeometry, Vector3, WebGLRenderer } from 'three'
 import type { CustomLayerInterface } from 'maplibre-gl'
 import type { Course } from './course'
 import type { LngLat } from './geo'
@@ -19,6 +19,10 @@ export interface RiderState {
   grade: number
   /** From the rider, in metres: east, up, south */
   camera: [number, number, number]
+  /** Where the camera looks, likewise */
+  target: [number, number, number]
+  /** The camera is in a tunnel, where the map can't follow */
+  inside: boolean
   lean: number
   /** Radians */
   crank: number
@@ -153,7 +157,8 @@ export function riderLayer(course: Course, loop: boolean): CustomLayerInterface 
       if (!s) return
       cyclist.root.visible = s.visible
       scenery.follow(s.at, s.altitude)
-      road.follow(s.at, s.altitude, s.camera)
+      road.follow(s.at, s.altitude, s.camera, s.inside)
+      city.group.visible = scenery.group.visible = !s.inside
       city.follow(s.at, s.altitude, s.camera, performance.now() / 1000)
       cyclist.pose(s.crank, s.wheel)
       // Yaw from -z (north) to the heading; the nose up on a climb; into the bend
@@ -164,6 +169,18 @@ export function riderLayer(course: Course, loop: boolean): CustomLayerInterface 
       const local = new Matrix4().makeTranslation(m.x, m.y, m.z).scale(new Vector3(k, -k, k)).multiply(new Matrix4().makeRotationX(Math.PI / 2))
       camera.projectionMatrix.fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]).multiply(local)
       renderer.resetState()
+      renderer.clearStencil()
+      if (s.inside) {
+        // MapLibre keeps its camera above ground: down here the view is all ours
+        const { width, height } = map.getCanvas()
+        const view = new PerspectiveCamera((args.fov * 180) / Math.PI, width / height, 0.1, 4000)
+        view.position.set(...s.camera)
+        view.lookAt(...s.target)
+        view.updateMatrixWorld()
+        camera.projectionMatrix.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse)
+        renderer.setClearColor('#3a1a0a')
+        renderer.clear()
+      }
       renderer.render(scene, camera)
       renderer.resetState()
     },

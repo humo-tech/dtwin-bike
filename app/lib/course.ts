@@ -16,6 +16,8 @@ export interface Course {
   /** % between each point and its neighbours */
   grade: number[]
   climb: number
+  /** Metres along; absent on routes saved before tunnels were looked up */
+  tunnels?: Span[]
 }
 
 /** Metres along the route where the road isn't on the ground */
@@ -122,6 +124,8 @@ export const GRADE_BANDS = [
   { from: 9, color: '#ff3b3b', label: '9%以上' },
 ]
 export const gradeColor = (g: number) => GRADE_BANDS.findLast((b) => g >= b.from)!.color
+
+export const tunnelAt = (c: Course, s: number) => c.tunnels?.find(([a, b]) => s >= a && s <= b)
 
 /** Runs of points in the same slope band, sharing their end points: [from, to] indices */
 export function gradeRuns(c: Course): { from: number; to: number; color: string }[] {

@@ -2,15 +2,16 @@
 // ground the map shows
 import { BufferGeometry, Color, CylinderGeometry, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { gradeColor, valueAt, type Course } from './course'
+import { gradeColor, tunnelAt, valueAt, type Course } from './course'
 import { sampleElevation } from './dem'
 import { offset, type LngLat } from './geo'
-import { ROW, pathAt, pathHeading, profileOf, roadHeights, type Kind, type Profile } from './roadPath'
+import { EASE, ROW, pathAt, pathHeading, roadHeights, type Kind, type Profile } from './roadPath'
 import { LAMP_GAP, roadMaterial } from './roadShader'
-import { N, vectorTile } from './tiles'
+import { localTo, streetAt, streetsAround } from './streets'
+import { buildTunnel, tunnelMaterials } from './tunnel'
 
 const ROWS = 200 // in a stretch: 400 m
-const PAD = 12 // rows more at each end, so heights and widths meet
+const PAD = EASE + 6 // rows more at each end, so heights and widths meet
 const AHEAD = 4
 const BEHIND = 1
 const LAT_M = 111_195
@@ -25,72 +26,10 @@ interface Stretch {
   dropped?: boolean
 }
 
-interface Street {
-  a: [number, number]
-  b: [number, number]
-  profile: Profile
-  bounds: [number, number, number, number]
-}
-
-/** The streets of the tiles under these points, in metres from the first */
-async function streetsAround(points: LngLat[], toLocal: (p: LngLat) => [number, number]): Promise<Street[]> {
-  const keys = new Set(
-    points.map(([lng, lat]) => `${Math.floor(((lng + 180) / 360) * N)}/${Math.floor(((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * N)}`),
-  )
-  const local = points.map(toLocal)
-  const box = [0, 1].map((k) => [Math.min(...local.map((p) => p[k]!)) - 20, Math.max(...local.map((p) => p[k]!)) + 20] as const)
-  const out: Street[] = []
-  for (const key of keys) {
-    const [x, y] = key.split('/').map(Number) as [number, number]
-    const layer = (await vectorTile(x, y)).layers.transportation
-    if (!layer) continue
-    const lngLat = (px: number, py: number): LngLat => [
-      ((x + px / layer.extent) / N) * 360 - 180,
-      (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + py / layer.extent)) / N))) * 180) / Math.PI,
-    ]
-    for (let i = 0; i < layer.length; i++) {
-      const f = layer.feature(i)
-      const profile = f.type === 2 ? profileOf(String(f.properties.class), String(f.properties.subclass ?? ''), String(f.properties.surface ?? '')) : undefined
-      if (!profile) continue
-      for (const line of f.loadGeometry()) {
-        const pts = line.map((p) => toLocal(lngLat(p.x, p.y)))
-        for (let j = 1; j < pts.length; j++) {
-          const a = pts[j - 1]!
-          const b = pts[j]!
-          const bounds: Street['bounds'] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
-          if (bounds[2] < box[0]![0] || bounds[0] > box[0]![1] || bounds[3] < box[1]![0] || bounds[1] > box[1]![1]) continue
-          out.push({ a, b, profile, bounds })
-        }
-      }
-    }
-  }
-  return out
-}
-
-/** The street the course is on here: the nearest that runs the same way */
-function streetAt(streets: Street[], p: [number, number], [e, n]: [number, number]): Profile | undefined {
-  let best: Profile | undefined
-  let least = 12
-  for (const { a, b, profile, bounds } of streets) {
-    if (p[0] < bounds[0] - 12 || p[1] < bounds[1] - 12 || p[0] > bounds[2] + 12 || p[1] > bounds[3] + 12) continue
-    const dx = b[0] - a[0]
-    const dy = b[1] - a[1]
-    const l = Math.hypot(dx, dy)
-    if (l < 0.01) continue
-    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (l * l)))
-    const askew = 1 - Math.abs((dx * e + dy * n) / l)
-    const score = Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t) + askew * 14
-    if (score < least) {
-      least = score
-      best = profile
-    }
-  }
-  return best
-}
-
 export class Road {
   readonly group = new Group()
   private material
+  private tunnel = tunnelMaterials()
   private stretches = new Map<number, Stretch>()
   private queue: Promise<void> = Promise.resolve()
   private readonly last: number
@@ -175,11 +114,10 @@ export class Road {
       return { s, p: pathAt(c, s), h: pathHeading(c, s) }
     })
     const anchor = rows[PAD]!.p
-    const lngM = LAT_M * Math.cos((anchor[1] * Math.PI) / 180)
-    const local = (p: LngLat): [number, number] => [(p[0] - anchor[0]) * lngM, (p[1] - anchor[1]) * LAT_M]
+    const local = localTo(anchor)
 
     const streets = await streetsAround(rows.map((r) => r.p), local)
-    const found = rows.map((r) => streetAt(streets, local(r.p), r.h))
+    const found = rows.map((r) => streetAt(streets, local(r.p), r.h)?.profile)
     // Most common within 20 m, so a crossing doesn't widen the road for a moment
     const profiles = found.map((_, i): Profile => {
       const votes = new Map<Profile['width'], { n: number; p: Profile }>()
@@ -201,7 +139,8 @@ export class Road {
     const ground = await sampleElevation(rows.flatMap((_, i) => ACROSS.map((a) => right(i, (a * widths[i]!) / 2))), 0)
     if (st.dropped) return
     const across = rows.map((_, i) => ground.slice(i * 5, i * 5 + 5))
-    const heights = roadHeights(across, rows.map((r) => valueAt(c, c.ele, r.s))).map((h) => h + 0.12)
+    const inside = rows.map((r) => !!tunnelAt(c, r.s))
+    const heights = roadHeights(across, rows.map((r) => valueAt(c, c.ele, r.s)), inside).map((h) => h + 0.12)
 
     const position: number[] = []
     const normal: number[] = []
@@ -211,7 +150,7 @@ export class Road {
     const index: number[] = []
     const color = new Color()
     const last = rows.length - 1 - PAD
-    const lit = profiles.map((p) => (p.kind === 'path' ? 0 : 1))
+    const lit = profiles.map((p, i) => (inside[i] ? 2 : p.kind === 'path' ? 0 : 1)) // 2: by the tunnel's lamps
     /** A strip between two lines along the road */
     const strip = (
       side: (i: number) => { a: [LngLat, number]; b: [LngLat, number]; ua: number; ub: number; n: [number, number, number] },
@@ -245,8 +184,9 @@ export class Road {
         // A bank down to the ground; under a bridge, just the deck's edge
         const deep = drop(i) > 5 ? 1.2 : drop(i) + 1.5
         return { a: [edge(i), heights[i]!], b: [edge(i), heights[i]! - deep], ua: 0, ub: deep, n: out(i) }
-      }, 1)
+      }, 1, (i) => !inside[i])
       const rail = (i: number) => {
+        if (inside[i]) return false
         for (let k = -3; k <= 3; k++) if (drop(Math.max(0, Math.min(rows.length - 1, i + k))) > 1.4 && profiles[i]!.kind !== 'path') return true
         return false
       }
@@ -272,6 +212,7 @@ export class Road {
       return new Matrix4().compose(new Vector3(x, heights[i]!, -z), new Quaternion().setFromAxisAngle(up, Math.atan2(rows[i]!.h[0], rows[i]!.h[1]) * -1), new Vector3(1, 1, 1))
     }
     for (let i = PAD; i < last; i++) {
+      if (inside[i]) continue
       const row = from + i
       if (row % (LAMP_GAP / ROW) === LAMP_GAP / ROW / 2 && lit[i]) lamps.push(stand(i, -widths[i]! / 2 - 0.35))
       if (row % 10 === 0) posts.push(stand(i, -widths[i]! / 2 - 0.2), stand(i, widths[i]! / 2 + 0.2))
@@ -280,7 +221,27 @@ export class Road {
       if (!at.length) continue
       const mesh = new InstancedMesh(geometry, material, at.length)
       at.forEach((m, i) => mesh.setMatrixAt(i, m))
+      mesh.name = 'outside'
       group.add(mesh)
+    }
+    for (let a = PAD; a <= last; a++) {
+      if (!inside[a]) continue
+      let b = a
+      while (b < last && inside[b + 1]) b++
+      const sections = Array.from({ length: b - a + 1 }, (_, k) => {
+        const i = a + k
+        return {
+          s: rows[i]!.s,
+          half: widths[i]! / 2 + 0.9,
+          heading: rows[i]!.h,
+          at: (x: number, y: number): [number, number, number] => {
+            const [e, n] = local(right(i, x))
+            return [e, heights[i]! + y, -n]
+          },
+        }
+      })
+      group.add(buildTunnel(sections, { start: !inside[a - 1] || rows[a]!.s === 0, end: !inside[b + 1] || rows[b]!.s === c.length }, this.tunnel))
+      a = b
     }
     group.traverse((o) => (o.frustumCulled = false)) // the camera's matrix is MapLibre's
 
@@ -291,8 +252,13 @@ export class Road {
     this.group.add(group)
   }
 
-  follow(at: LngLat, altitude: number, camera: [number, number, number]) {
+  follow(at: LngLat, altitude: number, camera: [number, number, number], inside: boolean) {
     this.material.uniforms.uCamera!.value.set(...camera)
+    this.material.uniforms.uInside!.value = inside ? 1 : 0
+    this.tunnel.uniforms.uCamera.value.set(...camera)
+    this.group.traverse((o) => {
+      if (o.name === 'outside') o.visible = !inside
+    })
     const lngM = LAT_M * Math.cos((at[1] * Math.PI) / 180)
     for (const st of this.stretches.values()) {
       if (st.group) st.group.position.set((st.anchor![0] - at[0]) * lngM, -altitude, -(st.anchor![1] - at[1]) * LAT_M)
@@ -302,6 +268,6 @@ export class Road {
   dispose() {
     for (const st of this.stretches.values()) this.drop(st)
     this.stretches.clear()
-    for (const o of [this.material, this.pole, this.head, this.post, this.dark, this.bulb, this.reflector]) o.dispose()
+    for (const o of [this.material, this.pole, this.head, this.post, this.dark, this.bulb, this.reflector, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
   }
 }

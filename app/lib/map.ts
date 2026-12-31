@@ -5,7 +5,7 @@ import type { ExpressionSpecification, LayerSpecification, StyleSpecification } 
 // MapLibre looks for its worker next to its own module, which bundling moves
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { FeatureCollection } from 'geojson'
-import { gradeRuns, type Course } from './course'
+import { gradeRuns, tunnelAt, type Course } from './course'
 
 maplibregl.setWorkerUrl(workerUrl)
 
@@ -153,12 +153,26 @@ export function createMap(container: HTMLElement, options: Partial<maplibregl.Ma
   })
 }
 
+/** The parts of a run that aren't in a tunnel */
+function open(c: Course, r: { from: number; to: number; color: string }) {
+  const out: (typeof r)[] = []
+  for (let i = r.from; i < r.to; i++) {
+    if (tunnelAt(c, (i + 0.5) * c.step)) continue
+    const last = out.at(-1)
+    if (last?.to === i) last.to = i + 1
+    else out.push({ from: i, to: i + 1, color: r.color })
+  }
+  return out
+}
+
 /** Draws the course, coloured by slope, with a glow under it; undefined clears it */
-export function showCourse(map: maplibregl.Map, course: Course | undefined) {
+export function showCourse(map: maplibregl.Map, course: Course | undefined, hideTunnels = false) {
   const data: FeatureCollection = {
     type: 'FeatureCollection',
     features: course
-      ? gradeRuns(course).map((r) => ({
+      ? gradeRuns(course)
+          .flatMap((r) => (hideTunnels ? open(course, r) : [r]))
+          .map((r) => ({
           type: 'Feature',
           properties: { color: r.color },
           geometry: { type: 'LineString', coordinates: course.points.slice(r.from, r.to + 1) },

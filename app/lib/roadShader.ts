@@ -1,3 +1,4 @@
+import { DAYLIGHT, LIGHT_GAP } from './tunnel'
 import { Color, DoubleSide, ShaderMaterial, Vector3 } from 'three'
 
 /** Metres between street lamps */
@@ -28,6 +29,8 @@ const fragmentShader = /* glsl */ `
 uniform vec3 uFog;
 uniform vec3 uCamera;
 uniform float uLength;
+uniform float uInside; // the camera is in a tunnel
+uniform vec3 uLight;
 varying vec2 vRoad;
 varying vec4 vKind;
 varying vec3 vSlope;
@@ -57,6 +60,7 @@ void main() {
   vec3 n = normalize(vNormal2);
   vec3 base;
   vec3 glow = vec3(0.0);
+  float outside = 1.0 - smoothstep(1.0, 2.0, vKind.z);
 
   if (vKind.w > 1.5) {
     base = vec3(0.62, 0.62, 0.70); // guard rail
@@ -103,17 +107,24 @@ void main() {
     // Lamplight, from the left
     float away = (fract(s / ${LAMP_GAP.toFixed(1)}) - 0.5) * ${LAMP_GAP.toFixed(1)};
     vec2 pool = vec2(x + halfW - 1.2, away) / vec2(4.6, 7.0);
-    glow += vKind.z * base * vec3(1.0, 0.70, 0.42) * 4.2 * exp(-dot(pool, pool));
+    glow += min(vKind.z, 1.0) * outside * base * vec3(1.0, 0.70, 0.42) * 4.2 * exp(-dot(pool, pool));
 
     // The evening sky, off the asphalt, at a glancing angle
     vec3 view = normalize(uCamera - vFromRider);
     float glance = pow(1.0 - clamp(dot(view, n), 0.0, 1.0), 5.0);
-    glow += vec3(0.42, 0.20, 0.26) * glance * 0.45 * paved * (0.6 + 0.4 * noise(vRoad * vec2(1.2, 0.4)));
+    glow += outside * vec3(0.42, 0.20, 0.26) * glance * 0.45 * paved * (0.6 + 0.4 * noise(vRoad * vec2(1.2, 0.4)));
   }
 
   float sun = max(0.0, dot(n, normalize(vec3(-0.9, 0.35, -0.25))));
   vec3 color = base * (vec3(0.28, 0.27, 0.44) + vec3(0.12, 0.11, 0.18) * max(0.0, n.y) + vec3(0.62, 0.30, 0.24) * sun) + glow;
-  color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / 1900.0, 1.5))));
+  // Sodium light, from a row of lamps down each side
+  float along = (fract(s / ${LIGHT_GAP.toFixed(1)}) - 0.5) * ${LIGHT_GAP.toFixed(1)};
+  vec3 sodium = base * vec3(1.0, 0.56, 0.20) * (1.25 + 1.5 * exp(-along * along * 0.12)) + glow;
+  sodium = mix(sodium, vec3(0.36, 0.16, 0.055), 1.0 - exp(-length(vFromRider) / 260.0));
+  color = mix(sodium, color, outside);
+  // Out of the mouth, everything is lost in the light
+  color = mix(color, uLight, uInside * outside * 0.82);
+  color = mix(color, uFog, outside * (1.0 - uInside) * 0.88 * (1.0 - exp(-pow(length(vFromRider) / 1900.0, 1.5))));
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
 }`
@@ -123,5 +134,5 @@ export const roadMaterial = (length: number) =>
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { uFog: { value: new Color('#4a3058') }, uCamera: { value: new Vector3() }, uLength: { value: length } },
+    uniforms: { uFog: { value: new Color('#4a3058') }, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 }, uLight: { value: new Color(DAYLIGHT) } },
   })
