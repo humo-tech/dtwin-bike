@@ -36,8 +36,4 @@ pnpm test && pnpm typecheck
 - **取り込み**: [Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api/) で本人の過去のアクティビティをルートにできる。[API キー](https://connect.garmin.com/app/settings/personalApiToken)を `.env` の `NUXT_GARMIN_API_KEY` に入れる（`.env.example`）。保存済みコースは Personal API の対象外なので、ファイルで読み込む。
 - **書き出し**: Personal API は読み取り専用なので、FIT を手動でインポートする。
 
-## intervals.icu 連携
-
-[API キー](https://intervals.icu/settings)（Developer Settings）を `.env` の `NUXT_INTERVALS_API_KEY` に入れると、走行記録を送れる。intervals.icu から Garmin へ、完了した走行を送る機能は見つかっていない。
-
-`/api/garmin/*` と `/api/intervals/*` には認証がなく、キーの持ち主のデータを返したり、その人のアカウントに書き込んだりする。キーを設定したままインターネットに公開しないこと（`pnpm start` は 127.0.0.1 だけで待ち受ける）。
+`/api/garmin/*` には認証がなく、キーの持ち主のデータを返す。キーを設定したままインターネットに公開しないこと（`pnpm start` は 127.0.0.1 だけで待ち受ける）。

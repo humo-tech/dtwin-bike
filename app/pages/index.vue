@@ -5,7 +5,6 @@ import { pointAt, type Course } from '~/lib/course'
 import { encodeRide, readFitTrack } from '~/lib/fit'
 import type { LngLat } from '~/lib/geo'
 import { download, readGpx, writeGpx } from '~/lib/gpx'
-import { uploadRide } from '~/lib/intervals'
 import { courseBounds, createMap, maplibregl, showCourse, showSearch } from '~/lib/map'
 import { findRoute } from '~/lib/routing'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
@@ -23,7 +22,6 @@ const error = ref('')
 const notice = ref('')
 const savedRoutes = shallowRef<SavedRoute[]>([])
 const savedRides = shallowRef<SavedRide[]>([])
-const intervals = ref(false)
 const garmin = reactive({ configured: false, open: false, list: [] as { id: number; name: string; date: string; metres?: number }[] })
 
 let map: maplibregl.Map | undefined
@@ -226,13 +224,6 @@ function exportFit(r: SavedRide) {
   }
 }
 
-function sendRide(r: SavedRide) {
-  void run('intervals.icu に送信中…', async () => {
-    await uploadRide(r)
-    savedRides.value = await rides.all()
-  })
-}
-
 function hoverAt(s: number | undefined) {
   if (s === undefined || !course.value) {
     cursor?.remove()
@@ -264,7 +255,6 @@ onMounted(async () => {
   map.once('style.load', () => showCourse(map!, course.value))
   savedRoutes.value = await routes.all()
   savedRides.value = await rides.all()
-  intervals.value = await $fetch('/api/intervals/status').then((r) => r.configured, () => false)
   garmin.configured = await $fetch('/api/garmin/status').then((r) => r.configured, () => false)
 })
 
@@ -327,7 +317,6 @@ onBeforeUnmount(() => {
           <button class="item" title="FIT をダウンロード" @click="exportFit(r)">
             {{ r.name }}<small class="muted">{{ new Date(r.startedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' }) }} ・ {{ km(r.samples.at(-1)?.dist ?? 0) }} km ・ FIT ↓</small>
           </button>
-          <button v-if="intervals" :disabled="!!busy || !!r.intervalsId" :title="r.intervalsId ? 'intervals.icu に送信済み' : 'intervals.icu に送る'" :aria-label="`${r.name} を intervals.icu に送る`" @click="sendRide(r)">{{ r.intervalsId ? '✓' : '↑' }}</button>
           <button :aria-label="`${r.name} の記録を削除`" @click="removeRide(r)">×</button>
         </div>
         <p class="muted"><a href="https://connect.garmin.com/modern/import-data" target="_blank" rel="noopener">Garmin Connect のインポート</a>に FIT をドロップすると登録されます。</p>

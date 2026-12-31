@@ -18,7 +18,7 @@ There is no linter. The tests don't render anything, so check visual changes in 
 
 ## Architecture
 
-Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which only proxies the Garmin and intervals.icu APIs. Logic lives in `app/lib`; the two pages wire it together: `app/pages/index.vue` (planner) and `app/pages/ride/[id].vue` (the ride loop: power → `physics.ts` → distance `s` → camera, HUD, trainer grade, recording). Routes and rides are stored in IndexedDB (`store.ts`).
+Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which only proxies the Garmin API. Logic lives in `app/lib`; the two pages wire it together: `app/pages/index.vue` (planner) and `app/pages/ride/[id].vue` (the ride loop: power → `physics.ts` → distance `s` → camera, HUD, trainer grade, recording). Routes and rides are stored in IndexedDB (`store.ts`).
 
 ### Waypoints to course
 
@@ -46,10 +46,8 @@ MapLibre keeps its camera above the terrain and has no public way to turn that o
 - From outside, the mouth is cut through the terrain in two passes: mark the stencil, then wipe the depth. One pass doesn't work, because the depth test uses the `gl_FragDepth` being written.
 - The drone view falls back to the chase view near tunnels.
 
-### Garmin and intervals.icu
+### Garmin
 
 `server/api/garmin/*` uses Garmin's Personal API with `NUXT_GARMIN_API_KEY` (see `.env.example`). It is read-only and covers activities, not saved Courses. Rides therefore go out as a FIT file (`fit.ts`) that the user imports into Garmin Connect by hand, and courses come in as GPX / FIT files.
 
-`server/api/intervals/*` uploads a ride's FIT to the owner of `NUXT_INTERVALS_API_KEY`.
-
-These endpoints have no authentication and act on the key owner's account. Don't expose the server publicly while a key is set.
+These endpoints have no authentication and return the key owner's data. Don't expose the server publicly while a key is set.
