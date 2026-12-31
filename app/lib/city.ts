@@ -4,12 +4,15 @@ import { BufferGeometry, Float32BufferAttribute, Group, Mesh } from 'three'
 import { CityMesh, ringArea, type Footprint, type Pt } from './cityMesh'
 import { cityMaterial } from './cityShader'
 import { sampleElevation } from './dem'
+import { settle, share, type Building } from './footprints'
 import type { LngLat } from './geo'
 import { N, vectorTile } from './tiles'
 
 const NEAR = 1 // tiles either side of the rider's, about 2 km each in Japan
 const FAR = 2
 const SKYLINE_M = 45
+/** How far tiles reach past their edges, as a share of their size */
+const BUFFER = 1 / 64
 const EQUATOR = 40_075_016.686
 
 const mercator = ([lng, lat]: LngLat): [number, number] => [(lng + 180) / 360, (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2]
@@ -87,48 +90,31 @@ export class City {
     const size = t.metres / N
     const k = size / layer.extent
 
-    const found: { rings: Pt[][]; height: number; base: number; id: number }[] = []
-    let lowest = Infinity
-    let highest = -Infinity
-    const shapes = Array.from({ length: layer.length }, (_, i) => {
+    const all: Building[] = []
+    for (let i = 0; i < layer.length; i++) {
       const f = layer.feature(i)
-      const rings = f.loadGeometry().map((r) => r.slice(0, -1).map((p): Pt => [p.x, p.y]))
-      for (const r of rings) {
-        for (const p of r) {
-          lowest = Math.min(lowest, p[0], p[1])
-          highest = Math.max(highest, p[0], p[1])
-        }
-      }
-      return { f, rings }
-    })
-    // Where the tile's buffer ends, buildings are cut off in a straight line
-    const onCut = (v: number) => (v < 0 && v <= lowest + 1) || (v > layer.extent && v >= highest - 1)
-    for (const { f, rings } of shapes) {
       const height = Number(f.properties.render_height ?? 5)
       if (f.properties.hide_3d || (!t.full && height < SKYLINE_M)) continue
-      let polygon: Pt[][] | undefined
-      for (const r of rings) {
+      const base = Number(f.properties.render_min_height ?? 0)
+      const polygons: Pt[][][] = []
+      for (const ring of f.loadGeometry()) {
+        const r = ring.slice(0, -1).map((p): Pt => [p.x, p.y])
         if (r.length < 3) continue
-        if (ringArea(r) > 0) {
-          const xs = r.map((p) => p[0])
-          const zs = r.map((p) => p[1])
-          const cut = r.some((p) => onCut(p[0]) || onCut(p[1]))
-          const mx = (Math.min(...xs) + Math.max(...xs)) / 2
-          const mz = (Math.min(...zs) + Math.max(...zs)) / 2
-          // In the buffer: the next tile has it, whole
-          const ours = cut || (mx >= 0 && mz >= 0 && mx < layer.extent && mz < layer.extent)
-          polygon = ours ? [r] : undefined
-          if (polygon) found.push({ rings: polygon, height, base: Number(f.properties.render_min_height ?? 0), id: Math.round((t.x + mx / layer.extent) * 2e5) + Math.round((t.y + mz / layer.extent) * 2e5) * 7 })
-        } else polygon?.push(r)
+        if (ringArea(r) > 0) polygons.push([r])
+        else polygons.at(-1)?.push(r)
+      }
+      for (const rings of polygons) {
+        const ours = share(rings, layer.extent, BUFFER * layer.extent)
+        if (ours) all.push({ ...ours, height, base })
       }
     }
+    const found = settle(all)
 
     // Ground under every middle and corner, in one go
     const spots: LngLat[] = []
     const lngLat = (p: Pt): LngLat => [((t.x + p[0] / layer.extent) / N) * 360 - 180, latOf((t.y + p[1] / layer.extent) / N)]
     for (const b of found) {
-      const r = b.rings[0]!
-      spots.push(lngLat([r.reduce((s, p) => s + p[0], 0) / r.length, r.reduce((s, p) => s + p[1], 0) / r.length]), ...r.map(lngLat))
+      spots.push(lngLat(b.key), ...b.rings[0]!.map(lngLat))
     }
     const ground = spots.length ? await sampleElevation(spots, 0) : []
 
@@ -138,7 +124,9 @@ export class City {
     for (const b of found) {
       const n = b.rings[0]!.length
       const heights = ground.slice(at, (at += n + 1))
-      const seed = Math.abs(Math.sin(b.id * 12.9898) * 43758.5453) % 1
+      // The same from either side of a tile's edge, give or take a rounding
+      const id = Math.round((t.x + b.key[0] / layer.extent) * 2e5) + Math.round((t.y + b.key[1] / layer.extent) * 2e5) * 7
+      const seed = Math.abs(Math.sin(id * 12.9898) * 43758.5453) % 1
       const f: Footprint = {
         rings: b.rings.map((r) => r.map((p): Pt => [p[0] * k, p[1] * k])),
         // 5 m is what the tiles say when OSM doesn't: vary those, so a street isn't one long shelf
@@ -147,7 +135,7 @@ export class City {
         seed,
         ground: heights[0]!,
         low: Math.min(...heights),
-        isCut: (p, q) => (Math.abs(p[0] - q[0]) < k && onCut(p[0] / k)) || (Math.abs(p[1] - q[1]) < k && onCut(p[1] / k)),
+isCut: b.cut ? (p, q) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a] === layer.extent * k)) : undefined,
       }
       city.add(f)
       // A few milliseconds a frame, so the ride doesn't stutter
