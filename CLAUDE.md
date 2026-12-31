@@ -18,7 +18,7 @@ There is no linter. The tests don't render anything, so check visual changes in 
 
 ## Architecture
 
-Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which only proxies the Garmin API. Logic lives in `app/lib`; the two pages wire it together: `app/pages/index.vue` (planner) and `app/pages/ride/[id].vue` (the ride loop: power → `physics.ts` → distance `s` → camera, HUD, trainer grade, recording). Routes and rides are stored in IndexedDB (`store.ts`).
+Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which only proxies the Garmin API and has the coach's lines written and spoken. Logic lives in `app/lib`; the two pages wire it together: `app/pages/index.vue` (planner) and `app/pages/ride/[id].vue` (the ride loop: power → `physics.ts` → distance `s` → camera, HUD, trainer grade, recording). Routes and rides are stored in IndexedDB (`store.ts`).
 
 ### Waypoints to course
 
@@ -50,4 +50,10 @@ MapLibre keeps its camera above the terrain and has no public way to turn that o
 
 `server/api/garmin/*` uses Garmin's Personal API with `NUXT_GARMIN_API_KEY` (see `.env.example`). It is read-only and covers activities, not saved Courses. Rides therefore go out as a FIT file (`fit.ts`) that the user imports into Garmin Connect by hand, and courses come in as GPX / FIT files.
 
-These endpoints have no authentication and return the key owner's data. Don't expose the server publicly while a key is set.
+### Coach (`coach.ts`, `landmarks.ts`, `voice.ts`)
+
+`Coach.tick()` (pure, testable) runs once a second on the ride page and decides when to speak and about what; `landmarks.ts` finds named places near the course in the vector tiles. `voice.ts` queues the cues, drops the ones that are out of date, and plays what `server/api/voice/coach.post.ts` returns: a line by Claude, spoken by Google Cloud Text-to-Speech. Without `NUXT_GOOGLE_TTS_API_KEY` the feature stays hidden. Claude's credentials come from `ANTHROPIC_API_KEY` or `ant auth login`. Send neither coordinates nor route names.
+
+### Keys
+
+`server/api` has no authentication: the endpoints return the key owner's data and spend their money. Don't expose the server publicly while a key is set.

@@ -36,4 +36,13 @@ pnpm test && pnpm typecheck
 - **取り込み**: [Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api/) で本人の過去のアクティビティをルートにできる。[API キー](https://connect.garmin.com/app/settings/personalApiToken)を `.env` の `NUXT_GARMIN_API_KEY` に入れる（`.env.example`）。保存済みコースは Personal API の対象外なので、ファイルで読み込む。
 - **書き出し**: Personal API は読み取り専用なので、FIT を手動でインポートする。
 
-`/api/garmin/*` には認証がなく、キーの持ち主のデータを返す。キーを設定したままインターネットに公開しないこと（`pnpm start` は 127.0.0.1 だけで待ち受ける）。
+`/api/garmin/*` と次の `/api/voice/*` には認証がなく、キーの持ち主のデータを返したり、料金を発生させたりする。キーを設定したままインターネットに公開しないこと（`pnpm start` は 127.0.0.1 だけで待ち受ける）。
+
+## AI コーチの声がけ
+
+登りの手前と頂上、1 km ごと、残り 1 km、ゴール、パワーや心拍の変化、地名や名所のそばで、コーチがひとこと話す（設定で切れる）。いつ話すかはアプリが決め（`app/lib/coach.ts`）、言葉は Claude API、声は Google Cloud Text-to-Speech の Chirp 3 HD が作る（`server/api/voice/coach.post.ts`）。1 回ごとに両方の料金がかかる。
+
+1. Claude: `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`
+2. 声: Google Cloud で Text-to-Speech API を有効にし、その API だけに制限した API キーを `.env` の `NUXT_GOOGLE_TTS_API_KEY` に入れる。声は `NUXT_COACH_VOICE`（既定は `ja-JP-Chirp3-HD-Kore`）で変えられる
+
+Claude には走行の数値（距離・時間・速度・パワー・心拍・勾配）と近くの地名を、Google には話す文を送る。名前・座標・ルート名は送らない。使っているモデル（`claude-opus-5-6`）では、送った内容が Anthropic に 30 日保存される。

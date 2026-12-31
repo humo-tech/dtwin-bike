@@ -1,16 +1,19 @@
 <script setup lang="ts">
 // Ride: the trainer's power moves you along the route, and the route's slope goes back to it
 import { buildCourse } from '~/lib/buildCourse'
+import { Coach, type Cue } from '~/lib/coach'
 import { headingAt, pointAt, tunnelAt, valueAt, type Course } from '~/lib/course'
 import { encodeRide, type Sample } from '~/lib/fit'
 import { HeartRateMonitor, PowerMeter, Trainer, hasWebBluetooth, type TrainerData } from '~/lib/ftms'
 import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
+import { findLandmarks } from '~/lib/landmarks'
 import { createMap, maplibregl, setHaze, showCourse, slimRoads } from '~/lib/map'
 import { nextSpeed } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { riderLayer } from '~/lib/riderLayer'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
+import { Voice } from '~/lib/voice'
 
 const SETTINGS_KEY = 'dtwin-bike:settings'
 const AUTOSAVE_MS = 15_000
@@ -38,9 +41,12 @@ const hrName = ref('')
 const meterName = ref('')
 /** Counts the times out of a tunnel into the light */
 const flash = ref(0)
+/** Both keys are on the server */
+const canSpeak = ref(false)
+const line = ref('')
 const demoPower = ref(180)
 const camera = ref<CameraName>('chase')
-const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70 })
+const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coach: true })
 /** 1 at the usual 70% */
 const rush = computed(() => settings.thrill / 70)
 const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: undefined as number | undefined, speed: 0, grade: 0, s: 0, odo: 0, time: 0, lap: 1 })
@@ -56,6 +62,9 @@ let heart: { bpm: number; at: number } | undefined
 let frame = 0
 let lock: WakeLockSentinel | undefined
 let record: SavedRide | undefined
+let coach: Coach | undefined
+let voice: Voice | undefined
+let namedTo = 0
 
 const course = computed<Course | undefined>(() => route.value?.course)
 const isLoop = computed(() => !!course.value && distance(course.value.points[0]!, course.value.points.at(-1)!) < 60)
@@ -158,7 +167,39 @@ async function finish() {
   if (!record || record.samples.length < 2) return void navigateTo('/')
   await persist()
   done.value = record
+  const watts = record.samples.reduce((sum, p) => sum + p.power, 0) / record.samples.length
+  speak({ kind: 'finish', km: Math.round(hud.odo / 100) / 10, minutes: Math.round(hud.time / 60), climbM: Math.round(record.climb), averageWatts: Math.round(watts) })
   record = undefined
+}
+
+function speak(cue: Cue) {
+  if (!canSpeak.value || !settings.coach) return
+  voice ??= new Voice()
+  voice.onLine = (text) => (line.value = text)
+  voice.onError = (message) => (error.value = `声がけを作れません: ${message}`)
+  voice.say(cue, {
+    km: Math.round(hud.odo / 100) / 10,
+    leftKm: isLoop.value ? undefined : Math.round((course.value!.length - hud.s) / 100) / 10,
+    minutes: Math.round(hud.time / 60),
+    speedKmh: Math.round(hud.speed),
+    watts: hud.power,
+    bpm: hud.hr,
+    gradePercent: Math.round(hud.grade),
+  })
+}
+
+/** Once a second: is there anything to say? */
+function listen(c: Course, s: number) {
+  if (!canSpeak.value || !settings.coach) return
+  coach ??= new Coach(c, isLoop.value)
+  if (s > namedTo - 1000 || s < namedTo - 4000) {
+    namedTo = s + 3000
+    const mine = coach
+    findLandmarks(c, s, namedTo).then((l) => (mine.landmarks = l), (e) => console.warn('Could not look up places', e))
+  }
+  const cue = coach.tick({ time: hud.time, s, odo: hud.odo, speed: hud.speed / 3.6, power: hud.power, grade: hud.grade, hr: hud.hr })
+  if (cue) speak(cue)
+  else void voice?.next()
 }
 
 function exportFit() {
@@ -248,6 +289,7 @@ function start(c: Course) {
         if (cadence !== undefined) sample.cadence = cadence
         if (heart && now - heart.at < 5000) sample.hr = heart.bpm
         record.samples.push(sample)
+        listen(c, s)
       }
       if (now - savedAt > AUTOSAVE_MS) {
         savedAt = now
@@ -377,6 +419,7 @@ onMounted(async () => {
     setHaze(map!, rush.value)
     start(c)
   })
+  canSpeak.value = await $fetch('/api/voice/status').then((r) => r.configured, () => false)
   window.addEventListener('keydown', onKey)
   document.addEventListener('visibilitychange', onVisible)
 })
@@ -386,6 +429,7 @@ const onVisible = () => {
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame)
+  voice?.close()
   window.removeEventListener('keydown', onKey)
   document.removeEventListener('visibilitychange', onVisible)
   void persist()
@@ -446,11 +490,14 @@ onBeforeUnmount(() => {
           <label>バイク <input v-model.number="settings.bike" type="number" min="4" max="40" /> kg</label>
           <label>勾配の再現度 {{ settings.difficulty }}%<input v-model.number="settings.difficulty" type="range" min="0" max="100" step="10" /></label>
           <label>疾走感 {{ settings.thrill }}%<input v-model.number="settings.thrill" type="range" min="0" max="100" step="10" /></label>
+          <label v-if="canSpeak"><input v-model="settings.coach" type="checkbox" /> AI コーチの声がけ</label>
         </details>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </div>
 
       <MiniMap class="corner" :course="course" :at="hud.s" />
+
+      <p v-if="line" class="panel line" aria-live="polite">{{ line }}</p>
 
       <div class="panel bottom"><ElevationProfile :course="course" :at="hud.s" /></div>
 
@@ -484,6 +531,8 @@ details input[type='number'] { width: 70px; }
 details input[type='range'] { width: 100%; }
 .corner { position: absolute; top: 14px; right: 14px; }
 .bottom { position: absolute; left: 14px; right: 14px; bottom: 34px; padding: 8px; --profile-h: 76px; }
+/* What the coach is saying, for when it can't be heard */
+.line { position: absolute; bottom: 146px; left: 50%; transform: translateX(-50%); max-width: min(620px, 90vw); padding: 8px 18px; font-size: 17px; }
 .center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 22px 28px; display: grid; gap: 14px; }
 .center h2 { margin: 0; }
 @media (max-width: 1060px) {
