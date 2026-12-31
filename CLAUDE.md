@@ -39,6 +39,7 @@ MapLibre draws the terrain, ground, far roads, motorways, footpaths, water, labe
 - `roadPath.ts` is the pure, testable geometry; `road.ts` turns it into meshes in stretches, and `sideStreets.ts` adds the streets round each stretch, blended to the ridden road's height. `crossroads.ts` (pure, testable) finds the junctions; they reach `roadShader.ts` as the `aMouth` attribute, which breaks lines and paints crossings. `city.ts` builds buildings per z14 vector tile. Their shapes and heights come from OSM; windows, shops, signs and roofs are invented. `footprints.ts` (pure, testable) keeps two faces from sharing a place, which flickers: buildings across a tile's edge are cut there, and those inside others are dropped or raised.
 - `light.ts` holds the light: shares of dusk, day and night (`sun.ts` works them out from the clock and the place). Its uniforms are shared by every shader, which must light with `lit()` and scale lamplight by `uLamp`; Three.js materials follow through `onLight`, the map's colours through `setAir` in `map.ts`. New colours need a day version too. The map's paint has no transitions, because the terrain keeps what it drew mid-way.
 - `milestones.ts` puts balloons at every kilometre *ridden*, so on a loop they move from lap to lap.
+- `turns.ts` (pure, testable) finds the corners and `cornerSigns.ts` puts signs before and round them. A sign goes only where `road.covers` and `city.covers` find neither street nor building, so in a narrow alley there may be none.
 
 ### Tunnels (`tunnel.ts`)
 

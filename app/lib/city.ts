@@ -4,7 +4,7 @@ import { BufferGeometry, Float32BufferAttribute, Group, Mesh } from 'three'
 import { CityMesh, ringArea, type Footprint, type Pt } from './cityMesh'
 import { cityMaterial } from './cityShader'
 import { sampleElevation } from './dem'
-import { settle, share, type Building } from './footprints'
+import { contains, settle, share, type Building } from './footprints'
 import type { LngLat } from './geo'
 import { N, vectorTile } from './tiles'
 
@@ -28,6 +28,8 @@ interface Tile {
   metres: number
   mesh?: Mesh<BufferGeometry>
   dropped?: boolean
+  /** Its buildings' outlines, 0..1 across the tile, once it's known */
+  outlines?: Pt[][]
 }
 
 export class City {
@@ -86,7 +88,10 @@ export class City {
 
   private async build(t: Tile) {
     const layer = (await vectorTile(t.x, t.y)).layers.building
-    if (!layer) return
+    if (!layer) {
+      t.outlines = []
+      return
+    }
     const size = t.metres / N
     const k = size / layer.extent
 
@@ -109,6 +114,7 @@ export class City {
       }
     }
     const found = settle(all)
+    t.outlines = found.filter((b) => b.base < 3).map((b) => b.rings[0]!.map((p): Pt => [p[0] / layer.extent, p[1] / layer.extent]))
 
     // Ground under every middle and corner, in one go
     const spots: LngLat[] = []
@@ -154,6 +160,16 @@ isCut: b.cut ? (p, q) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a]
     t.mesh = new Mesh(g, this.material)
     t.mesh.frustumCulled = false
     this.group.add(t.mesh)
+  }
+
+  /** Whether a building stands within a step of here; undefined while that isn't known */
+  covers(p: LngLat): boolean | undefined {
+    const [mx, my] = mercator(p)
+    const x = Math.floor(mx * N)
+    const y = Math.floor(my * N)
+    const t = this.tiles.get(`${x}/${y}`)
+    const at: Pt = [mx * N - x, my * N - y]
+    return t?.outlines?.some((r) => contains(r, at, (0.4 * N) / t.metres))
   }
 
   /** Puts the tiles where they are, seen from the rider */

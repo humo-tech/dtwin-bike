@@ -61,7 +61,7 @@ export function share(rings: Pt[][], extent: number, buffer: number): Omit<Build
   return key && { rings: parts, cut: true, key }
 }
 
-function contains(ring: Pt[], p: Pt, slack: number): boolean {
+export function contains(ring: Pt[], p: Pt, slack: number): boolean {
   let hit = false
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[i]!

@@ -313,6 +313,7 @@ function start(c: Course) {
     // Everything on screen follows the drawn road, which isn't quite the smoothed course
     layer.road.update(s)
     layer.milestones.update(hud.odo, s, layer.road, now / 1000)
+    layer.signs.update(s, layer.road, layer.city)
     left += (layer.road.keepLeft(s) - left) * soft(1.5)
     const onRoad = (d: number) => {
       const [e, n] = pathHeading(c, d)
