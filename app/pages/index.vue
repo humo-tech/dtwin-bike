@@ -1,0 +1,354 @@
+<script setup lang="ts">
+// Plan: click out a route on real roads, or bring one in, see its slopes, and keep it
+import { makeCourse, pointAt, resample, type Course, type Span } from '~/lib/course'
+import { sampleElevation } from '~/lib/dem'
+import { encodeRide, readFitTrack } from '~/lib/fit'
+import type { LngLat } from '~/lib/geo'
+import { download, readGpx, writeGpx } from '~/lib/gpx'
+import { courseBounds, createMap, maplibregl, showCourse } from '~/lib/map'
+import { findRoute } from '~/lib/routing'
+import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
+
+const VIEW_KEY = 'dtwin-bike:view'
+
+const el = ref<HTMLDivElement>()
+const waypoints = shallowRef<LngLat[]>([])
+const course = shallowRef<Course>()
+const name = ref('')
+const savedId = ref<string>()
+const justSaved = ref(false)
+const busy = ref('')
+const error = ref('')
+const savedRoutes = shallowRef<SavedRoute[]>([])
+const savedRides = shallowRef<SavedRide[]>([])
+const garmin = reactive({ configured: false, open: false, list: [] as { id: number; name: string; date: string; metres?: number }[] })
+
+let map: maplibregl.Map | undefined
+let markers: maplibregl.Marker[] = []
+let cursor: maplibregl.Marker | undefined
+let work: AbortController | undefined
+
+const km = (m: number) => (m / 1000).toFixed(1)
+
+function drawMarkers() {
+  markers.forEach((m) => m.remove())
+  markers = waypoints.value.map((p, i) => {
+    const dot = document.createElement('div')
+    dot.className = 'waypoint'
+    dot.textContent = i === 0 ? 'S' : String(i)
+    dot.title = 'ドラッグで移動、右クリックで削除'
+    dot.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault()
+      ev.stopPropagation()
+      edit(waypoints.value.filter((_, j) => j !== i))
+    })
+    dot.addEventListener('click', (ev) => ev.stopPropagation())
+    const marker = new maplibregl.Marker({ element: dot, draggable: true }).setLngLat(p).addTo(map!)
+    marker.on('dragend', () => {
+      const { lng, lat } = marker.getLngLat()
+      edit(waypoints.value.map((w, j) => (j === i ? [lng, lat] : w)))
+    })
+    return marker
+  })
+}
+
+function show(c: Course | undefined, fit = false) {
+  course.value = c
+  showCourse(map!, c)
+  if (c && fit) map!.fitBounds(courseBounds(c), { padding: { top: 60, bottom: 190, left: 390, right: 60 }, pitch: 50, duration: 1200 })
+}
+
+/** Runs one job at a time; a newer one takes over */
+async function run(label: string, job: (signal: AbortSignal) => Promise<void>) {
+  work?.abort()
+  const mine = (work = new AbortController())
+  busy.value = label
+  error.value = ''
+  try {
+    await job(mine.signal)
+  } catch (e) {
+    if (!mine.signal.aborted) error.value = (e as { statusMessage?: string }).statusMessage ?? (e as Error).message
+  } finally {
+    if (work === mine) busy.value = ''
+  }
+}
+
+async function build(line: LngLat[], spans: Span[], signal: AbortSignal) {
+  const r = resample(line)
+  const ele = await sampleElevation(r.points, r.length)
+  signal.throwIfAborted()
+  return makeCourse(r, ele, spans)
+}
+
+function edit(points: LngLat[]) {
+  waypoints.value = points
+  savedId.value = undefined
+  drawMarkers()
+  if (points.length < 2) {
+    work?.abort()
+    busy.value = ''
+    show(undefined)
+    return
+  }
+  void run('道を探しています…', async (signal) => {
+    // Lets a burst of clicks settle, and spares the public routing servers
+    await new Promise((r) => setTimeout(r, 350))
+    signal.throwIfAborted()
+    const { line, spans } = await findRoute(points, signal)
+    show(await build(line, spans, signal))
+  })
+}
+
+function reset() {
+  name.value = ''
+  error.value = ''
+  edit([])
+}
+
+function adopt(track: { line: LngLat[]; name?: string }, fallback: string, signal: AbortSignal) {
+  return build(track.line, [], signal).then((c) => {
+    waypoints.value = []
+    savedId.value = undefined
+    drawMarkers()
+    name.value = track.name ?? fallback
+    show(c, true)
+  })
+}
+
+function importFile(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  void run('読み込み中…', async (signal) => {
+    const track = /\.gpx$/i.test(file.name) ? readGpx(await file.text()) : readFitTrack(new Uint8Array(await file.arrayBuffer()))
+    await adopt(track, file.name.replace(/\.\w+$/, ''), signal)
+  })
+}
+
+function openGarmin() {
+  garmin.open = !garmin.open
+  if (!garmin.open || !garmin.configured || garmin.list.length) return
+  void run('Garmin から取得中…', async () => {
+    garmin.list = await $fetch('/api/garmin/activities')
+  })
+}
+
+function moreGarmin() {
+  void run('Garmin から取得中…', async () => {
+    garmin.list.push(...(await $fetch('/api/garmin/activities', { query: { start: garmin.list.length } })))
+  })
+}
+
+function importGarmin(a: { id: number; name: string }) {
+  void run('Garmin から取得中…', async (signal) => {
+    const zip = await $fetch<ArrayBuffer>(`/api/garmin/${a.id}`, { responseType: 'arrayBuffer', signal })
+    await adopt(readFitTrack(new Uint8Array(zip)), a.name, signal)
+    garmin.open = false
+  })
+}
+
+async function save() {
+  if (!course.value) return
+  const id = savedId.value ?? crypto.randomUUID()
+  await routes.put({
+    id,
+    name: name.value.trim() || `ルート ${km(course.value.length)} km`,
+    createdAt: Date.now(),
+    waypoints: waypoints.value.map((w) => [...w] as LngLat),
+    course: course.value,
+  })
+  savedId.value = id
+  savedRoutes.value = await routes.all()
+  return id
+}
+
+async function saveNow() {
+  error.value = ''
+  try {
+    await save()
+    justSaved.value = true
+    setTimeout(() => (justSaved.value = false), 1500)
+  } catch (e) {
+    error.value = `保存できません: ${(e as Error).message}`
+  }
+}
+
+async function ride() {
+  try {
+    const id = savedId.value ?? (await save())
+    if (id) await navigateTo(`/ride/${id}`)
+  } catch (e) {
+    error.value = `保存できません: ${(e as Error).message}`
+  }
+}
+
+function open(r: SavedRoute) {
+  work?.abort()
+  busy.value = ''
+  error.value = ''
+  waypoints.value = r.waypoints
+  name.value = r.name
+  savedId.value = r.id
+  drawMarkers()
+  show(r.course, true)
+}
+
+async function removeRoute(r: SavedRoute) {
+  if (!confirm(`「${r.name}」を削除しますか？`)) return
+  await routes.remove(r.id)
+  if (savedId.value === r.id) savedId.value = undefined
+  savedRoutes.value = await routes.all()
+}
+
+async function removeRide(r: SavedRide) {
+  if (!confirm(`「${r.name}」の走行記録を削除しますか？`)) return
+  await rides.remove(r.id)
+  savedRides.value = await rides.all()
+}
+
+function exportFit(r: SavedRide) {
+  try {
+    download(`${r.name}.fit`, encodeRide(r.samples, r.climb) as Uint8Array<ArrayBuffer>, 'application/octet-stream')
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+}
+
+function hoverAt(s: number | undefined) {
+  if (s === undefined || !course.value) {
+    cursor?.remove()
+    cursor = undefined
+    return
+  }
+  if (!cursor) {
+    const dot = document.createElement('div')
+    dot.className = 'cursor-dot'
+    cursor = new maplibregl.Marker({ element: dot }).setLngLat(pointAt(course.value, s)).addTo(map!)
+  } else cursor.setLngLat(pointAt(course.value, s))
+}
+
+onMounted(async () => {
+  let view = { center: [139.03, 35.225] as LngLat, zoom: 12, pitch: 45, bearing: 0 } // Hakone
+  try {
+    view = { ...view, ...JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}') }
+  } catch {
+    // An unreadable view just starts over
+  }
+  map = createMap(el.value!, view)
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
+  map.addControl(new maplibregl.GeolocateControl({}), 'top-right')
+  map.on('click', (ev) => edit([...waypoints.value, [ev.lngLat.lng, ev.lngLat.lat]]))
+  map.on('moveend', () => {
+    const { lng, lat } = map!.getCenter()
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ center: [lng, lat], zoom: map!.getZoom(), pitch: map!.getPitch(), bearing: map!.getBearing() }))
+  })
+  map.once('style.load', () => showCourse(map!, course.value))
+  savedRoutes.value = await routes.all()
+  savedRides.value = await rides.all()
+  garmin.configured = await $fetch('/api/garmin/status').then((r) => r.configured, () => false)
+})
+
+onBeforeUnmount(() => {
+  work?.abort()
+  map?.remove()
+  map = undefined
+})
+</script>
+
+<template>
+  <main class="fill">
+    <div ref="el" class="fill" />
+
+    <aside class="panel side">
+      <h1>dtwin bike</h1>
+      <p class="muted">地図をクリックして経由点を置くと、実際の道でつなぎます。</p>
+
+      <div class="row">
+        <button :disabled="!waypoints.length" @click="edit(waypoints.slice(0, -1))">戻す</button>
+        <button :disabled="waypoints.length < 2" @click="edit([...waypoints, waypoints[0]!])">周回にする</button>
+        <button :disabled="waypoints.length < 2" @click="edit([...waypoints].reverse())">逆向き</button>
+        <button :disabled="!waypoints.length && !course" @click="reset">クリア</button>
+      </div>
+      <div class="row">
+        <label class="button">GPX / FIT を読む<input type="file" accept=".gpx,.fit,.zip" hidden @change="importFile" /></label>
+        <button :aria-expanded="garmin.open" @click="openGarmin">Garmin から</button>
+      </div>
+
+      <section v-if="garmin.open" class="box">
+        <template v-if="garmin.configured">
+          <button v-for="a in garmin.list" :key="a.id" class="item" @click="importGarmin(a)">
+            {{ a.name || a.id }}<small class="muted">{{ a.date.slice(0, 10) }}<template v-if="a.metres"> ・ {{ km(a.metres) }} km</template></small>
+          </button>
+          <button v-if="garmin.list.length" @click="moreGarmin">もっと見る</button>
+        </template>
+        <p v-else class="muted">
+          <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener">Garmin Connect で API キーを作り</a>、<code>.env</code> の <code>NUXT_GARMIN_API_KEY</code> に入れて再起動すると、過去のアクティビティをルートにできます。保存済みコースは API の対象外なので、GPX / FIT で書き出して読み込んでください。
+        </p>
+      </section>
+
+      <p v-if="busy" class="muted" role="status">{{ busy }}</p>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+      <section>
+        <h2>保存したルート</h2>
+        <p v-if="!savedRoutes.length" class="muted">まだありません</p>
+        <div v-for="r in savedRoutes" :key="r.id" class="line">
+          <button class="item" :aria-pressed="r.id === savedId" @click="open(r)">
+            {{ r.name }}<small class="muted">{{ km(r.course.length) }} km ・ ↑{{ r.course.climb.toFixed(0) }} m</small>
+          </button>
+          <button :aria-label="`${r.name} を削除`" @click="removeRoute(r)">×</button>
+        </div>
+      </section>
+
+      <section v-if="savedRides.length">
+        <h2>走行記録</h2>
+        <div v-for="r in savedRides" :key="r.id" class="line">
+          <button class="item" title="FIT をダウンロード" @click="exportFit(r)">
+            {{ r.name }}<small class="muted">{{ new Date(r.startedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' }) }} ・ {{ km(r.samples.at(-1)?.dist ?? 0) }} km ・ FIT ↓</small>
+          </button>
+          <button :aria-label="`${r.name} の記録を削除`" @click="removeRide(r)">×</button>
+        </div>
+        <p class="muted"><a href="https://connect.garmin.com/modern/import-data" target="_blank" rel="noopener">Garmin Connect のインポート</a>に FIT をドロップすると登録されます。</p>
+      </section>
+    </aside>
+
+    <section v-if="course" class="panel bottom">
+      <div class="row head">
+        <input v-model="name" type="text" placeholder="ルート名" aria-label="ルート名" />
+        <strong>{{ km(course.length) }} km</strong>
+        <strong>↑ {{ course.climb.toFixed(0) }} m</strong>
+        <span class="muted">最大 {{ Math.max(...course.grade).toFixed(1) }}%</span>
+        <span class="grow" />
+        <button @click="download(`${name || 'route'}.gpx`, writeGpx(name || 'route', course), 'application/gpx+xml')">GPX</button>
+        <button :disabled="!!busy" @click="saveNow">{{ justSaved ? '保存しました' : '保存' }}</button>
+        <button class="primary" :disabled="!!busy" @click="ride">走る ▶</button>
+      </div>
+      <ElevationProfile :course="course" legend @hover="hoverAt" />
+    </section>
+  </main>
+</template>
+
+<style scoped>
+.side { position: absolute; top: 14px; left: 14px; width: 320px; max-height: calc(100% - 28px); overflow: auto; padding: 14px 16px; display: grid; gap: 10px; }
+h1 { margin: 0; font-size: 20px; letter-spacing: 0.02em; }
+h2 { margin: 6px 0; font-size: 13px; color: var(--ink-2); }
+p { margin: 0; }
+.box { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; max-height: 300px; overflow: auto; }
+.line { display: flex; gap: 6px; margin-bottom: 6px; }
+.item { flex: 1; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+.item small { display: block; }
+.item[aria-pressed='true'] { border-color: var(--accent); }
+.bottom { position: absolute; left: 350px; right: 14px; bottom: 34px; padding: 12px 16px; --profile-h: 80px; }
+.head { margin-bottom: 10px; }
+.grow { flex: 1; }
+@media (max-width: 800px) {
+  .side { width: auto; right: 60px; max-height: 45%; }
+  .bottom { left: 14px; }
+}
+</style>
+
+<style>
+.waypoint { width: 24px; height: 24px; border-radius: 50%; background: #35f0d8; color: #06201d; border: 2px solid #fff; font: 700 11px/20px system-ui; text-align: center; cursor: grab; }
+.cursor-dot { width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 12px #fff; }
+</style>

@@ -1,0 +1,388 @@
+<script setup lang="ts">
+// Ride: the trainer's power moves you along the route, and the route's slope goes back to it
+import { headingAt, pointAt, valueAt, type Course } from '~/lib/course'
+import { encodeRide, type Sample } from '~/lib/fit'
+import { HeartRateMonitor, Trainer, hasWebBluetooth, type TrainerData } from '~/lib/ftms'
+import { direction, distance, offset } from '~/lib/geo'
+import { download } from '~/lib/gpx'
+import { createMap, maplibregl, showCourse } from '~/lib/map'
+import { nextSpeed } from '~/lib/physics'
+import { riderLayer } from '~/lib/riderLayer'
+import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
+
+const SETTINGS_KEY = 'dtwin-bike:settings'
+const AUTOSAVE_MS = 15_000
+const CAMERAS = {
+  chase: { label: '追走', back: 15, up: 5, ahead: 11 },
+  drone: { label: 'ドローン', back: 90, up: 55, ahead: 25 },
+  rider: { label: '一人称', back: 0.5, up: 2.6, ahead: 26 },
+} as const
+type CameraName = keyof typeof CAMERAS
+
+const el = ref<HTMLDivElement>()
+const route = shallowRef<SavedRoute>()
+const missing = ref(false)
+const running = ref(false)
+const done = shallowRef<SavedRide>()
+const error = ref('')
+const bluetooth = ref(false)
+const trainerName = ref('')
+const controllable = ref(false)
+const hrName = ref('')
+const demoPower = ref(180)
+const camera = ref<CameraName>('chase')
+const settings = reactive({ rider: 70, bike: 9, difficulty: 100 })
+const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: undefined as number | undefined, speed: 0, grade: 0, s: 0, odo: 0, time: 0, lap: 1 })
+
+let map: maplibregl.Map | undefined
+let trainer: Trainer | undefined
+let monitor: HeartRateMonitor | undefined
+let reading: TrainerData = {}
+let readingAt = -Infinity
+let heart: { bpm: number; at: number } | undefined
+let frame = 0
+let lock: WakeLockSentinel | undefined
+let record: SavedRide | undefined
+
+const course = computed<Course | undefined>(() => route.value?.course)
+const isLoop = computed(() => !!course.value && distance(course.value.points[0]!, course.value.points.at(-1)!) < 60)
+const clock = computed(() => {
+  const t = Math.floor(hud.time)
+  return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map((v) => String(v).padStart(2, '0')).join(':')
+})
+
+async function pair(connect: () => Promise<void>) {
+  error.value = ''
+  try {
+    await connect()
+  } catch (e) {
+    // Closing the chooser isn't an error worth showing
+    if ((e as Error).name !== 'NotFoundError') error.value = `接続できません: ${(e as Error).message}`
+  }
+}
+
+function toggleTrainer() {
+  if (trainer) return trainer.disconnect()
+  void pair(async () => {
+    const t = new Trainer()
+    t.onData = (d) => {
+      reading = { ...reading, ...d }
+      readingAt = performance.now()
+    }
+    t.onDisconnect = () => {
+      if (trainer !== t) return
+      trainer = undefined
+      reading = {}
+      trainerName.value = ''
+      controllable.value = false
+      running.value = false
+      error.value = 'トレーナーの接続が切れたので一時停止しました'
+    }
+    try {
+      await t.connect()
+    } catch (e) {
+      t.disconnect()
+      throw e
+    }
+    trainer = t
+    trainerName.value = t.name
+    controllable.value = t.controllable
+  })
+}
+
+function toggleHeart() {
+  if (monitor) return monitor.disconnect()
+  void pair(async () => {
+    const m = new HeartRateMonitor()
+    m.onData = (bpm) => (heart = { bpm, at: performance.now() })
+    m.onDisconnect = () => {
+      monitor = undefined
+      heart = undefined
+      hrName.value = ''
+    }
+    await m.connect()
+    monitor = m
+    hrName.value = m.name
+  })
+}
+
+async function keepAwake() {
+  if (document.visibilityState === 'visible') lock = await navigator.wakeLock?.request('screen').catch(() => undefined)
+}
+
+const persist = () => (record && record.samples.length > 1 ? rides.put(toRaw(record)).catch((e: Error) => void (error.value = `記録を保存できません: ${e.message}`)) : undefined)
+
+async function finish() {
+  running.value = false
+  trainer?.setGrade(0)
+  if (!record || record.samples.length < 2) return void navigateTo('/')
+  await persist()
+  done.value = record
+  record = undefined
+}
+
+function exportFit() {
+  const r = done.value!
+  download(`${r.name}.fit`, encodeRide(r.samples, r.climb) as Uint8Array<ArrayBuffer>, 'application/octet-stream')
+}
+
+const onKey = (ev: KeyboardEvent) => {
+  if (ev.target instanceof HTMLInputElement) return
+  if (ev.key === 'ArrowUp') demoPower.value = Math.min(1000, demoPower.value + 10)
+  else if (ev.key === 'ArrowDown') demoPower.value = Math.max(0, demoPower.value - 10)
+  else if (ev.key === 'c') {
+    const names = Object.keys(CAMERAS) as CameraName[]
+    camera.value = names[(names.indexOf(camera.value) + 1) % names.length]!
+  } else return
+  ev.preventDefault()
+}
+
+function start(c: Course) {
+  const layer = riderLayer()
+  // The plain boxes stand in until ours are up
+  layer.city.onReady = () => map?.setLayoutProperty('buildings', 'visibility', 'none')
+  map!.addLayer(layer)
+  let s = 0
+  let v = 0
+  let crank = 0
+  let wheel = 0
+  let lean = 0
+  let ground: number | undefined
+  let cam = { ...CAMERAS[camera.value] } as { back: number; up: number; ahead: number }
+  let heading = headingAt(c, 0)
+  let last = performance.now()
+  let hudAt = 0
+  let sampleAt = 0
+  let savedAt = 0
+  let gradeAt = 0
+  let builtAt = -Infinity
+  let builtS = -Infinity
+
+  const terrainAt = (p: [number, number]) => map!.queryTerrainElevation(p)
+
+  const step = (now: number) => {
+    frame = requestAnimationFrame(step)
+    const real = (now - last) / 1000
+    last = now
+    // A hidden tab stops drawing: ride through short gaps in small steps, drop long ones
+    let left = Math.min(real, 5)
+    const grade = valueAt(c, c.grade, s)
+    const live = !!trainer && now - readingAt < 3000
+    const power = trainer ? (live ? Math.max(0, reading.power ?? 0) : 0) : demoPower.value
+    const cadence = trainer ? (live ? reading.cadence : undefined) : demoPower.value > 0 ? 85 : 0
+
+    if (running.value) {
+      hud.time += left
+      while (left > 0) {
+        const dt = Math.min(left, 0.05)
+        left -= dt
+        if (trainer && reading.power === undefined && reading.speed !== undefined) v += ((live ? reading.speed / 3.6 : 0) - v) * Math.min(1, dt * 2)
+        else v = nextSpeed(v, power, valueAt(c, c.grade, s), dt, { mass: settings.rider + settings.bike, crr: 0.004, cda: 0.32 })
+        s += v * dt
+        hud.odo += v * dt
+        record!.climb += Math.max(0, valueAt(c, c.grade, s) / 100) * v * dt
+        if (s >= c.length) {
+          if (isLoop.value) {
+            s -= c.length
+            hud.lap++
+          } else {
+            s = c.length
+            v = 0
+            void finish()
+            break
+          }
+        }
+      }
+      if (record && now - sampleAt >= 1000) {
+        sampleAt = now
+        const [lng, lat] = pointAt(c, s)
+        const sample: Sample = { t: Date.now(), lng, lat, ele: valueAt(c, c.ele, s), dist: hud.odo, speed: v, power }
+        if (cadence !== undefined) sample.cadence = cadence
+        if (heart && now - heart.at < 5000) sample.hr = heart.bpm
+        record.samples.push(sample)
+      }
+      if (now - savedAt > AUTOSAVE_MS) {
+        savedAt = now
+        void persist()
+      }
+      if (now - gradeAt > 500) {
+        gradeAt = now
+        trainer?.setGrade((grade * settings.difficulty) / 100)
+      }
+      crank += ((cadence ?? 0) / 60) * Math.PI * 2 * real
+      wheel += (v / 0.33) * real
+    } else v = 0
+
+    // Everything on screen follows the drawn terrain, which isn't quite the smoothed course
+    const at = pointAt(c, s)
+    const soft = (k: number) => 1 - Math.exp(-k * Math.min(real, 0.5))
+    const here = terrainAt(at) ?? ground ?? valueAt(c, c.ele, s)
+    ground = ground === undefined || Math.abs(here - ground) > 30 ? here : ground + (here - ground) * soft(8)
+    if (Math.abs(s - builtS) > 60 || now - builtAt > 3000) {
+      builtS = s
+      builtAt = now
+      layer.scenery.rebuild(map!, c, s)
+      layer.city.update(pointAt(c, s))
+    }
+    const to = headingAt(c, s)
+    // Eyes on the road ahead, not straight on
+    const gaze = s + 15 < c.length ? direction(at, pointAt(c, s + 25)) : to
+    const turn = heading[0] * to[1] - heading[1] * to[0]
+    const h: [number, number] = [heading[0] + (gaze[0] - heading[0]) * soft(4), heading[1] + (gaze[1] - heading[1]) * soft(4)]
+    const l = Math.hypot(...h)
+    heading = l > 0.01 ? [h[0] / l, h[1] / l] : to
+    lean += (Math.max(-0.35, Math.min(0.35, turn * v * 0.08)) - lean) * soft(3)
+
+    const want = CAMERAS[camera.value]
+    const k = soft(2.5)
+    cam = { back: cam.back + (want.back - cam.back) * k, up: cam.up + (want.up - cam.up) * k, ahead: cam.ahead + (want.ahead - cam.ahead) * k }
+    // Close behind, the camera keeps to the road already ridden, clear of the corner buildings
+    const straight = offset(at, -heading[0] * cam.back, -heading[1] * cam.back)
+    const from = camera.value === 'chase' && s > cam.back ? pointAt(c, s - cam.back) : straight
+    const target = offset(at, heading[0] * cam.ahead, heading[1] * cam.ahead)
+    // Never under a hillside
+    const eye = Math.max(ground + cam.up, (terrainAt(from) ?? ground) + Math.min(cam.up, 3))
+    layer.state = { visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: [(from[0] - at[0]) * 111_195 * Math.cos((at[1] * Math.PI) / 180), eye - ground, -(from[1] - at[1]) * 111_195], lean, crank, wheel }
+    const rise = ((terrainAt(target) ?? ground) - ground) * 0.6
+    map!.jumpTo(map!.calculateCameraOptionsFromTo(new maplibregl.LngLat(...from), eye, new maplibregl.LngLat(...target), ground + Math.min(rise, eye - ground - 0.5)))
+    map!.triggerRepaint()
+
+    if (now - hudAt > 200) {
+      hudAt = now
+      Object.assign(hud, { power: Math.round(power), cadence: cadence === undefined ? undefined : Math.round(cadence), hr: heart && now - heart.at < 5000 ? heart.bpm : undefined, speed: v * 3.6, grade, s })
+    }
+  }
+  frame = requestAnimationFrame(step)
+}
+
+function toggle() {
+  error.value = ''
+  record ??= { id: crypto.randomUUID(), routeId: route.value!.id, name: route.value!.name, startedAt: Date.now(), climb: 0, samples: [] }
+  running.value = !running.value
+  if (running.value) void keepAwake()
+  else {
+    trainer?.setGrade(0)
+    void persist()
+  }
+}
+
+watch(settings, (v) => localStorage.setItem(SETTINGS_KEY, JSON.stringify(v)))
+
+onMounted(async () => {
+  bluetooth.value = hasWebBluetooth()
+  try {
+    Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}'))
+  } catch {
+    // Defaults will do
+  }
+  const found = await routes.get(String(useRoute().params.id))
+  if (!found) return void (missing.value = true)
+  route.value = found
+  const c = found.course
+  map = createMap(el.value!, { center: c.points[0], zoom: 16, pitch: 70, interactive: false, centerClampedToGround: false, fadeDuration: 0 })
+  map.once('load', () => {
+    showCourse(map!, c)
+    start(c)
+  })
+  window.addEventListener('keydown', onKey)
+  document.addEventListener('visibilitychange', onVisible)
+})
+const onVisible = () => {
+  if (running.value) void keepAwake()
+}
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame)
+  window.removeEventListener('keydown', onKey)
+  document.removeEventListener('visibilitychange', onVisible)
+  void persist()
+  trainer?.setGrade(0)
+  const t = trainer
+  trainer = undefined
+  // Give the last write a moment, so the trainer isn't left on a climb
+  if (t) setTimeout(() => t.disconnect(), 500)
+  monitor?.disconnect()
+  void lock?.release()
+  map?.remove()
+  map = undefined
+})
+</script>
+
+<template>
+  <main class="fill">
+    <div ref="el" class="fill" />
+
+    <p v-if="missing" class="panel center">このルートは見つかりません。<NuxtLink to="/">戻る</NuxtLink></p>
+
+    <template v-if="course">
+      <div class="panel stats">
+        <div class="hero"><b>{{ hud.power }}</b><small>W</small></div>
+        <div><b>{{ hud.speed.toFixed(1) }}</b><small>km/h</small></div>
+        <div><b>{{ hud.cadence ?? '–' }}</b><small>rpm</small></div>
+        <div><b>{{ hud.hr ?? '–' }}</b><small>bpm</small></div>
+        <div><b>{{ hud.grade.toFixed(1) }}</b><small>% 勾配</small></div>
+        <div><b>{{ (hud.odo / 1000).toFixed(2) }}</b><small>km</small></div>
+        <div><b>{{ clock }}</b><small>{{ isLoop ? `${hud.lap} 周目` : `残り ${((course.length - hud.s) / 1000).toFixed(1)} km` }}</small></div>
+      </div>
+
+      <div class="panel controls">
+        <div class="row">
+          <NuxtLink class="button" to="/">← ルート</NuxtLink>
+          <button class="primary" @click="toggle">{{ running ? '一時停止' : hud.odo ? '再開' : 'スタート' }}</button>
+          <button v-if="hud.odo" @click="finish">終了</button>
+        </div>
+        <div class="row">
+          <button :disabled="!bluetooth" @click="toggleTrainer">{{ trainerName ? `✓ ${trainerName}` : 'トレーナー接続' }}</button>
+          <button :disabled="!bluetooth" @click="toggleHeart">{{ hrName ? `✓ ${hrName}` : '心拍計接続' }}</button>
+        </div>
+        <p v-if="!bluetooth" class="muted">Bluetooth 接続には Chrome / Edge が必要です</p>
+        <p v-if="!trainerName" class="muted">デモ走行 {{ demoPower }} W（↑ / ↓ で変更）</p>
+        <p v-else-if="!controllable" class="muted">パワーの読み取りのみ（負荷は変えられません）</p>
+        <div class="row" role="group" aria-label="カメラ">
+          <button v-for="(c, k) in CAMERAS" :key="k" :aria-pressed="camera === k" @click="camera = k">{{ c.label }}</button>
+        </div>
+        <details>
+          <summary>設定</summary>
+          <label>体重 <input v-model.number="settings.rider" type="number" min="30" max="200" /> kg</label>
+          <label>バイク <input v-model.number="settings.bike" type="number" min="4" max="40" /> kg</label>
+          <label>勾配の再現度 {{ settings.difficulty }}%<input v-model.number="settings.difficulty" type="range" min="0" max="100" step="10" /></label>
+        </details>
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+      </div>
+
+      <div class="panel bottom"><ElevationProfile :course="course" :at="hud.s" /></div>
+
+      <div v-if="done" class="panel center">
+        <h2>おつかれさまでした</h2>
+        <p>{{ ((done.samples.at(-1)?.dist ?? 0) / 1000).toFixed(2) }} km ・ {{ clock }} ・ ↑{{ done.climb.toFixed(0) }} m</p>
+        <div class="row">
+          <button class="primary" @click="exportFit">FIT をダウンロード</button>
+          <a class="button" href="https://connect.garmin.com/modern/import-data" target="_blank" rel="noopener">Garmin Connect に取り込む</a>
+          <NuxtLink class="button" to="/">ルートへ戻る</NuxtLink>
+        </div>
+      </div>
+    </template>
+  </main>
+</template>
+
+<style scoped>
+p { margin: 0; }
+.stats { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 22px; padding: 8px 22px; align-items: end; white-space: nowrap; }
+.stats div { display: grid; justify-items: center; line-height: 1.1; }
+.stats b { font-size: 26px; font-variant-numeric: tabular-nums; min-width: 2.2ch; text-align: center; }
+.stats .hero b { font-size: 44px; color: var(--accent); min-width: 3ch; }
+.stats small { color: var(--ink-2); font-size: 11px; }
+.controls { position: absolute; top: 120px; left: 14px; padding: 12px; width: 270px; display: grid; gap: 8px; }
+.controls [aria-pressed='true'] { border-color: var(--accent); }
+details label { display: block; margin-top: 8px; }
+details input[type='number'] { width: 70px; }
+details input[type='range'] { width: 100%; }
+.bottom { position: absolute; left: 14px; right: 14px; bottom: 34px; padding: 8px; --profile-h: 76px; }
+.center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 22px 28px; display: grid; gap: 14px; }
+.center h2 { margin: 0; }
+@media (max-width: 900px) {
+  .stats { gap: 12px; padding: 8px 12px; }
+  .stats b { font-size: 18px; }
+  .stats .hero b { font-size: 28px; }
+}
+</style>

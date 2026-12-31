@@ -1,0 +1,39 @@
+# dtwin bike
+
+実在の道を、実際の勾配で走るスマートトレーナー用 Web アプリ。
+
+```bash
+pnpm install
+pnpm dev                    # http://localhost:3000（Chrome / Edge）
+pnpm build && pnpm start    # 本番ビルド
+pnpm test && pnpm typecheck
+```
+
+## 使い方
+
+1. 地図をクリックして経由点を置く（ドラッグで移動、右クリックで削除）か、GPX / FIT を読み込む。
+2. 保存して「走る」。トレーナー（FTMS）と心拍計を Bluetooth でつなぐ。なければデモ走行（↑ / ↓ でパワー、`c` でカメラ）。
+3. 終了後に FIT をダウンロードし、Garmin Connect の[インポート](https://connect.garmin.com/modern/import-data)に入れる。
+
+ルートと走行記録はブラウザの IndexedDB に保存される（サイトデータを消すと消える）。
+
+## データ
+
+| 用途 | 提供元 |
+| --- | --- |
+| ベクトルタイル | [OpenFreeMap](https://openfreemap.org)（OpenStreetMap / OpenMapTiles スキーマ）。スタイルは `app/lib/map.ts` |
+| 地形・標高 | [Mapterhorn](https://mapterhorn.com)（日本は国土地理院の 1 / 5 / 10 m DEM） |
+| 経路 | [BRouter](https://brouter.de)、失敗時は FOSSGIS の OSRM（bike）。どちらも公共サーバーなので、多人数に公開するなら自前で立てる |
+
+勾配は 10 m ごとに標高を取り、ならして求める（`app/lib/course.ts`）。DEM は地表の高さなので、BRouter の経路では橋とトンネルの両端を直線で結ぶ。GPX / FIT と OSRM の経路には橋・トンネルの情報がなく、その区間の勾配は実際と異なる。
+
+## 街並み
+
+ライド中の建物は、OpenStreetMap の形と高さから Three.js で組み立てる（`app/lib/city.ts`、`cityMesh.ts`、`cityShader.ts`）。窓明かり・店先・看板・瓦屋根は形と高さから決めた想像で、実在の店や外観ではない。木は OSM の森林の中に立つ（`scenery.ts`）。
+
+## Garmin 連携（2026 年 12 月時点）
+
+- **取り込み**: [Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api/) で本人の過去のアクティビティをルートにできる。[API キー](https://connect.garmin.com/app/settings/personalApiToken)を `.env` の `NUXT_GARMIN_API_KEY` に入れる（`.env.example`）。保存済みコースは Personal API の対象外なので、ファイルで読み込む。
+- **書き出し**: Personal API は読み取り専用なので、FIT を手動でインポートする。
+
+`/api/garmin/*` には認証がなく、キーの持ち主のデータを返す。キーを設定したままインターネットに公開しないこと（`pnpm start` は 127.0.0.1 だけで待ち受ける）。
