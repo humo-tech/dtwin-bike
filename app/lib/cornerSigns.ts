@@ -85,7 +85,7 @@ const diamond = (way: number, hairpin: boolean) => drawn(256, 256, (g) => {
   g.lineWidth = 9
   g.strokeRect(12, 12, 232, 232)
   g.translate(128, 128)
-  g.rotate(-Math.PI / 4)
+  g.rotate(Math.PI / 4)
   g.translate(-128, -128)
   mirrored(g, way, 256)
   g.lineWidth = 27
