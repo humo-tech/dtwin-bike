@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { makeCourse, resample } from '../app/lib/course'
 import { distance, offset, type LngLat } from '../app/lib/geo'
-import { pathAt, pathHeading, profileOf, roadHeights } from '../app/lib/roadPath'
+import { leanAt, pathAt, pathHeading, profileOf, roadHeights } from '../app/lib/roadPath'
 
 const A: LngLat = [139.7, 35.6]
 const r = resample([A, offset(A, 200, 0), offset(A, 200, 200)])
@@ -15,6 +15,14 @@ it('rounds the corner but keeps the ends', () => {
     const [a, b] = [pathHeading(c, s), pathHeading(c, s + 2)]
     expect(a[0] * b[0] + a[1] * b[1]).toBeGreaterThan(Math.cos(2 / 4.5))
   }
+})
+
+it('leans into the bend, all the way through it', () => {
+  // East, then north: a left turn
+  for (let s = 190; s <= 210; s += 2) expect(leanAt(c, s, 8)).toBeGreaterThan(0)
+  expect(leanAt(c, 100, 8)).toBeCloseTo(0, 5)
+  const right = resample([A, offset(A, 200, 0), offset(A, 200, -200)])
+  expect(leanAt(makeCourse(right, right.points.map(() => 5)), 200, 8)).toBeLessThan(-0.2)
 })
 
 it('never lays the road under the ground, and lifts it over a valley on a bridge', () => {

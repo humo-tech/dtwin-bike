@@ -56,6 +56,16 @@ export function pathAt(c: Course, s: number): LngLat {
 /** East/north unit vector along the rounded line */
 export const pathHeading = (c: Course, s: number) => direction(pathAt(c, Math.max(0, s - 1.5)), pathAt(c, Math.min(c.length, s + 1.5)))
 
+const MAX_LEAN = 0.5
+/** How far a bike leans at `v` m/s here, in radians, left positive: into the bend, by its curve */
+export function leanAt(c: Course, s: number, v: number): number {
+  const reach = 5
+  const a = pathHeading(c, Math.max(0, s - reach))
+  const b = pathHeading(c, Math.min(c.length, s + reach))
+  const turn = Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])
+  return Math.max(-MAX_LEAN, Math.min(MAX_LEAN, Math.atan((v * v * turn) / (2 * reach) / 9.81)))
+}
+
 /** Cross-sections over which a tunnel's road eases into the road outside */
 export const EASE = 30 // rows
 

@@ -8,7 +8,7 @@ import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
 import { createMap, maplibregl, showCourse } from '~/lib/map'
 import { nextSpeed } from '~/lib/physics'
-import { pathAt, pathHeading } from '~/lib/roadPath'
+import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { riderLayer } from '~/lib/riderLayer'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 
@@ -275,11 +275,10 @@ function start(c: Course) {
     const to = pathHeading(c, s)
     // Eyes on the road ahead, not straight on
     const gaze = s + 15 < c.length ? direction(at, onRoad(s + 25)) : to
-    const turn = heading[0] * to[1] - heading[1] * to[0]
     const h: [number, number] = [heading[0] + (gaze[0] - heading[0]) * soft(4), heading[1] + (gaze[1] - heading[1]) * soft(4)]
     const l = Math.hypot(...h)
     heading = l > 0.01 ? [h[0] / l, h[1] / l] : to
-    lean += (Math.max(-0.35, Math.min(0.35, turn * v * 0.08)) - lean) * soft(3)
+    lean += (leanAt(c, s + v * 0.25, v) - lean) * soft(4)
 
     // No room for a drone in a tunnel: it comes down behind the rider on the way in
     const bore = c.tunnels?.find(([a, b]) => s > a - Math.max(50, v * 5) && s < b + 12)
