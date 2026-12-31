@@ -61,8 +61,8 @@ export class Voice {
     }
   }
 
-  private async play(base64: string) {
-    this.audio.src = `data:audio/mpeg;base64,${base64}`
+  private async play(url: string) {
+    this.audio.src = url
     const over = new Promise<void>((r) => {
       this.audio.onended = this.audio.onerror = this.audio.onpause = () => r()
       setTimeout(r, LONGEST_MS) // Whatever happens to the sound, the next line gets its turn

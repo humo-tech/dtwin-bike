@@ -1,20 +1,35 @@
-// One line from the coach: Gemini writes it from the ride, Google Cloud Text-to-Speech says it.
+// One line from the coach: Gemini writes it from the ride and says it, as the moment asks. When it
+// can't, Google Cloud Text-to-Speech does, in the same voice but with no say in the manner.
 // Only the numbers of the ride and names of places go out, never who is riding or coordinates.
 
 // The second stands in when the first is overloaded, as it is now and then; the bigger Flash
 // models are so more often. It retires on 2027-05-07, after which the first simply gets another go
 const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite']
+const SPEAKER = 'gemini-3.8-flash-lite-tts'
 const MAX_BODY = 4000
 const TIMEOUT_MS = 10_000
 /** For one try, and for starting another: a line that comes late is dropped by the page */
 const WRITE_MS = 5000
 const RETRY_MS = 7000
+const SPEAK_MS = 5000
+const STYLE = '頼れるスポーツコーチが、走っている相手の耳元で話しかけるように。親しみをこめ、抑揚と間をつけて、自然な会話のテンポで。'
+const MANNERS: Record<string, string> = {
+  climb: 'これからの登りに向けて、力強く気合いを入れて',
+  top: 'よくやった、と心から嬉しそうに',
+  km: '軽快に、明るく',
+  'last-km': '最後のひと押し。熱く、背中を押すように',
+  finish: '笑顔で、あたたかくねぎらって',
+  'power-down': 'やさしく、もう一度やる気を引き出すように',
+  'power-up': '感心した様子で、楽しそうに',
+  'heart-up': '落ち着いて、安心させるように、ゆっくり',
+  place: '景色を見つけて、ちょっとわくわくした様子で',
+}
 const SYSTEM = `あなたはロードバイクのコーチ。室内のスマートトレーナーで実在の道を走っている人に、耳元で短く声をかける。
 
 毎回、いまの出来事（cue）と走行状況（ride）が JSON で届く。cue について話す言葉だけを返す。
 
 - 1〜2文、全体で50字以内。そのまま音声で読み上げるので、記号・絵文字・見出し・かぎかっこは使わない。単位は「キロ」「メートル」「ワット」「パーセント」と書く
-- 落ち着いて頼れるコーチの口調。「です・ます」を基本に、具体的な助言か励ましをひとつ
+- 頼れるコーチの話し言葉。原稿の読み上げに聞こえないよう、「です・ます」に「いいですね」「さあ」「ここからですよ」のような声かけを交ぜ、気持ちが乗るところは「！」にする。具体的な助言か励ましをひとつ
 - 数字は届いたものだけを使い、多くてもふたつ
 - recent は直前に話した言葉。同じ言い回しを繰り返さない
 
@@ -76,15 +91,47 @@ async function ask(model: string, body: string, key: string): Promise<string> {
   return text
 }
 
-async function speak(text: string, key: string, voice: string): Promise<string> {
+interface Spoken {
+  steps?: { type: string; content?: { type: string; data?: string; mime_type?: string }[] }[]
+}
+
+async function perform(text: string, manner: string, key: string, voice: string): Promise<string> {
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key },
+    body: JSON.stringify({
+      model: SPEAKER,
+      store: false,
+      input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style: STYLE + manner }] }] }],
+      response_format: { type: 'audio', mime_type: 'audio/wav', sample_rate: 24000 },
+      generation_config: { speech_config: [{ voice }] },
+    }),
+    signal: AbortSignal.timeout(SPEAK_MS),
+  })
+  if (!res.ok) throw new Error(`answered ${res.status}`)
+  const { steps } = (await res.json()) as Spoken
+  const audio = steps?.flatMap((s) => (s.type === 'model_output' ? s.content ?? [] : [])).findLast((c) => c.type === 'audio')?.data
+  if (!audio) throw new Error('no audio')
+  return `data:audio/wav;base64,${audio}`
+}
+
+async function read(text: string, key: string, voice: string): Promise<string> {
   const res = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key },
-    body: JSON.stringify({ input: { text }, voice: { languageCode: 'ja-JP', name: voice }, audioConfig: { audioEncoding: 'MP3' } }),
+    body: JSON.stringify({ input: { text }, voice: { languageCode: 'ja-JP', name: `ja-JP-Chirp3-HD-${voice}` }, audioConfig: { audioEncoding: 'MP3' } }),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   })
   if (!res.ok) throw new Error(`answered ${res.status}`)
-  return ((await res.json()) as { audioContent: string }).audioContent
+  return `data:audio/mpeg;base64,${((await res.json()) as { audioContent: string }).audioContent}`
+}
+
+function kindOf(body: string): string {
+  try {
+    return String(JSON.parse(body).cue.kind)
+  } catch {
+    return ''
+  }
 }
 
 export default defineEventHandler(async (event) => {
@@ -99,7 +146,12 @@ export default defineEventHandler(async (event) => {
     console.warn('Gemini:', e.message)
     throw createError({ statusCode: e instanceof Busy ? 503 : 502, statusMessage: e.message.startsWith('answered') ? `Gemini ${e.message}` : 'Gemini could not write a line' })
   })
-  const audio = await speak(text, googleTtsApiKey, coachVoice).catch((e: Error) => {
+  // It was once the whole name of a Chirp voice
+  const voice = coachVoice.split('-').at(-1)!
+  const audio = await perform(text, MANNERS[kindOf(body)] ?? '', geminiApiKey, voice).catch((e: Error) => {
+    console.warn(`Gemini: ${SPEAKER} ${e.message}`)
+    return read(text, googleTtsApiKey, voice)
+  }).catch((e: Error) => {
     console.warn('Text-to-Speech:', e.message)
     throw createError({ statusCode: 502, statusMessage: e.message.startsWith('answered') ? `Text-to-Speech ${e.message}` : 'Text-to-Speech failed' })
   })

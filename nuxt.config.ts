@@ -14,7 +14,7 @@ export default defineNuxtConfig({
     garminApiKey: '', // NUXT_GARMIN_API_KEY
     geminiApiKey: '', // NUXT_GEMINI_API_KEY
     googleTtsApiKey: '', // NUXT_GOOGLE_TTS_API_KEY
-    coachVoice: 'ja-JP-Chirp3-HD-Kore', // NUXT_COACH_VOICE
+    coachVoice: 'Sulafat', // NUXT_COACH_VOICE
   },
   typescript: { strict: true },
 })

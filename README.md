@@ -40,9 +40,9 @@ pnpm test && pnpm typecheck
 
 ## AI コーチの声がけ
 
-登りの手前と頂上、1 km ごと、残り 1 km、ゴール、パワーや心拍の変化、地名や名所のそばで、コーチがひとこと話す（設定で切れる）。いつ話すかはアプリが決め（`app/lib/coach.ts`）、言葉は Gemini API（`gemini-3.5-flash-lite`。混雑時は `gemini-3.1-flash-lite`）、声は Google Cloud Text-to-Speech の Chirp 3 HD が作る（`server/api/voice/coach.post.ts`）。1 回ごとに両方の料金がかかる。
+登りの手前と頂上、1 km ごと、残り 1 km、ゴール、パワーや心拍の変化、地名や名所のそばで、コーチがひとこと話す（設定で切れる）。いつ話すかはアプリが決め（`app/lib/coach.ts`）、言葉は Gemini API（`gemini-3.5-flash-lite`。混雑時は `gemini-3.1-flash-lite`）、声は Gemini の音声合成（`gemini-3.8-flash-lite-tts`）が場面に合わせた話し方で作る。混雑や回数制限で使えないときは、Google Cloud Text-to-Speech の Chirp 3 HD が同じ名前の声で代わる（`server/api/voice/coach.post.ts`）。1 回ごとに両方の料金がかかる。
 
 1. 文章: [Google AI Studio](https://aistudio.google.com/api-keys) で API キーを作り、`.env` の `NUXT_GEMINI_API_KEY` に入れる
-2. 声: Google Cloud で Text-to-Speech API を有効にし、その API だけに制限した API キーを `.env` の `NUXT_GOOGLE_TTS_API_KEY` に入れる。声は `NUXT_COACH_VOICE`（既定は `ja-JP-Chirp3-HD-Kore`）で変えられる
+2. 声: Google Cloud で Text-to-Speech API を有効にし、その API だけに制限した API キーを `.env` の `NUXT_GOOGLE_TTS_API_KEY` に入れる。声は `NUXT_COACH_VOICE` で変えられる（既定は `Sulafat`＝温かい女声。ほかに `Achird`＝親しみやすい男声、`Puck`＝明るい男声など）。Gemini の無料枠では音声は 1 分に 3 回まで（2027 年 1 月時点）
 
-Gemini には走行の数値（距離・時間・速度・パワー・心拍・勾配）と近くの地名を、Text-to-Speech には話す文を送る。名前・座標・ルート名は送らない。Gemini の無料枠では、送った内容が Google の製品改善に使われ、人が読むこともある。避けるには、キーのプロジェクトで課金を有効にする（[規約](https://ai.google.dev/gemini-api/terms)）。
+Gemini には走行の数値（距離・時間・速度・パワー・心拍・勾配）と近くの地名、話す文を、Text-to-Speech には話す文を送る。名前・座標・ルート名は送らない。Gemini の無料枠では、送った内容が Google の製品改善に使われ、人が読むこともある。避けるには、キーのプロジェクトで課金を有効にする（[規約](https://ai.google.dev/gemini-api/terms)）。
