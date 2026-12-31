@@ -2,7 +2,7 @@ import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { makeCourse, pointAt, resample, valueAt } from '../app/lib/course'
 import { encodeRide, readFitTrack, type Sample } from '../app/lib/fit'
-import { parseIndoorBikeData } from '../app/lib/ftms'
+import { cadenceBetween, parseCyclingPower, parseIndoorBikeData } from '../app/lib/ftms'
 import { distance, offset, type LngLat } from '../app/lib/geo'
 import { nextSpeed } from '../app/lib/physics'
 import { Decoder, Stream } from '@garmin/fitsdk'
@@ -50,6 +50,23 @@ it('reads FTMS indoor bike data', () => {
   v.setUint16(4, 180, true)
   v.setInt16(6, 215, true)
   expect(parseIndoorBikeData(v)).toEqual({ speed: 30.5, cadence: 90, power: 215 })
+})
+
+it('reads a power meter, with cadence from its crank turns', () => {
+  const v = new DataView(new ArrayBuffer(11))
+  v.setUint16(0, 0x25, true) // balance, torque and crank turns
+  v.setInt16(2, 243, true)
+  v.setUint8(4, 100)
+  v.setUint16(5, 999, true)
+  v.setUint16(7, 65535, true)
+  v.setUint16(9, 65024, true)
+  const { power, crank } = parseCyclingPower(v)
+  expect(power).toBe(243)
+  expect(crank).toEqual({ turns: 65535, at: 65024 })
+  // Both counters wrap: 2 turns in 1536/1024 s
+  expect(cadenceBetween(crank!, { turns: 1, at: 1024 })).toBe(80)
+  expect(cadenceBetween(crank!, crank!)).toBeUndefined()
+  expect(parseCyclingPower(new DataView(new Uint8Array([0, 0, 200, 0]).buffer))).toEqual({ power: 200 })
 })
 
 describe('FIT', () => {

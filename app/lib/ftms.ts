@@ -1,6 +1,6 @@
-// A smart trainer over Web Bluetooth (Chrome): the Fitness Machine Service (FTMS) for power,
-// cadence and speed, and for setting the slope it should ride; or, failing that, a power meter
-// over the Cycling Power Service (read only).
+// Over Web Bluetooth (Chrome): a smart trainer (the Fitness Machine Service: power, cadence and
+// speed, and the slope it should ride), a power meter (the Cycling Power Service), and a heart
+// rate monitor.
 
 const FTMS = 0x1826
 const INDOOR_BIKE_DATA = 0x2ad2
@@ -58,12 +58,35 @@ export function parseIndoorBikeData(view: DataView): TrainerData {
   return out
 }
 
-// Cycling Power Measurement: flags, then instantaneous power (no cadence without crank maths)
-const parseCyclingPower = (view: DataView): TrainerData => ({ power: view.getInt16(2, true) })
+export interface CrankTurns {
+  /** Whole turns so far; wraps at 65536 */
+  turns: number
+  /** When the last one ended, in 1/1024 s; wraps too */
+  at: number
+}
+
+// Cycling Power Measurement: flags and power, then only the fields it flags, in order
+export function parseCyclingPower(view: DataView): { power: number; crank?: CrankTurns } {
+  const flags = view.getUint16(0, true)
+  const power = view.getInt16(2, true)
+  if (!(flags & 0x20)) return { power }
+  let i = 4
+  if (flags & 0x01) i += 1 // pedal balance
+  if (flags & 0x04) i += 2 // accumulated torque
+  if (flags & 0x10) i += 6 // wheel turns
+  return { power, crank: { turns: view.getUint16(i, true), at: view.getUint16(i + 2, true) } }
+}
+
+/** rpm between two readings; undefined if no turn ended between them */
+export function cadenceBetween(a: CrankTurns, b: CrankTurns): number | undefined {
+  const turns = (b.turns - a.turns) & 0xffff
+  const ticks = (b.at - a.at) & 0xffff
+  return turns && ticks ? (turns * 60 * 1024) / ticks : undefined
+}
 
 export class Trainer {
   name = ''
-  /** Whether the trainer takes the slope (FTMS), or only reports power */
+  /** Whether the trainer takes the slope, or only reports power */
   controllable = false
   onData?: (data: TrainerData) => void
   onDisconnect?: () => void
@@ -77,34 +100,25 @@ export class Trainer {
   async connect() {
     const bluetooth = (navigator as unknown as { bluetooth: Bluetooth }).bluetooth
     const device = await bluetooth.requestDevice({
-      filters: [{ services: [FTMS] }, { services: [CYCLING_POWER] }],
-      optionalServices: [FTMS, CYCLING_POWER],
+      filters: [{ services: [FTMS] }],
     })
     this.device = device
     this.name = device.name ?? 'Trainer'
     device.addEventListener('gattserverdisconnected', () => this.onDisconnect?.())
     const server = await device.gatt!.connect()
 
-    const ftms = await server.getPrimaryService(FTMS).catch(() => undefined)
-    if (ftms) {
-      const data = await ftms.getCharacteristic(INDOOR_BIKE_DATA)
-      data.addEventListener('characteristicvaluechanged', () => this.onData?.(parseIndoorBikeData(data.value!)))
-      await data.startNotifications()
-      const control = await ftms.getCharacteristic(CONTROL_POINT).catch(() => undefined)
-      if (control) {
-        // The control point answers by indication; it has to be on before anything is written
-        await control.startNotifications()
-        await control.writeValueWithResponse(new Uint8Array([0x00])) // Request Control
-        await control.writeValueWithResponse(new Uint8Array([0x07])) // Start or Resume
-        this.control = control
-        this.controllable = true
-      }
-      return
-    }
-    const cps = await server.getPrimaryService(CYCLING_POWER)
-    const measurement = await cps.getCharacteristic(CYCLING_POWER_MEASUREMENT)
-    measurement.addEventListener('characteristicvaluechanged', () => this.onData?.(parseCyclingPower(measurement.value!)))
-    await measurement.startNotifications()
+    const ftms = await server.getPrimaryService(FTMS)
+    const data = await ftms.getCharacteristic(INDOOR_BIKE_DATA)
+    data.addEventListener('characteristicvaluechanged', () => this.onData?.(parseIndoorBikeData(data.value!)))
+    await data.startNotifications()
+    const control = await ftms.getCharacteristic(CONTROL_POINT).catch(() => undefined)
+    if (!control) return
+    // The control point answers by indication; it has to be on before anything is written
+    await control.startNotifications()
+    await control.writeValueWithResponse(new Uint8Array([0x00])) // Request Control
+    await control.writeValueWithResponse(new Uint8Array([0x07])) // Start or Resume
+    this.control = control
+    this.controllable = true
   }
 
   /**
@@ -145,6 +159,49 @@ export class Trainer {
 
   disconnect() {
     this.control = undefined
+    this.device?.gatt?.disconnect()
+  }
+}
+
+const COASTING_MS = 2500
+
+/** Pedals, cranks or a hub that measure power, read only. */
+export class PowerMeter {
+  name = ''
+  onData?: (data: { power: number; cadence?: number }) => void
+  onDisconnect?: () => void
+  private device?: Device
+  private crank?: CrankTurns
+  private turnedAt = 0
+  private cadence?: number
+
+  async connect() {
+    const bluetooth = (navigator as unknown as { bluetooth: Bluetooth }).bluetooth
+    const device = await bluetooth.requestDevice({ filters: [{ services: [CYCLING_POWER] }] })
+    this.device = device
+    this.name = device.name ?? 'Power meter'
+    device.addEventListener('gattserverdisconnected', () => this.onDisconnect?.())
+    const server = await device.gatt!.connect()
+    const measurement = await (await server.getPrimaryService(CYCLING_POWER)).getCharacteristic(CYCLING_POWER_MEASUREMENT)
+    measurement.addEventListener('characteristicvaluechanged', () => this.read(measurement.value!, performance.now()))
+    await measurement.startNotifications()
+  }
+
+  private read(view: DataView, now: number) {
+    const { power, crank } = parseCyclingPower(view)
+    if (crank) {
+      const rpm = this.crank && cadenceBetween(this.crank, crank)
+      if (rpm !== undefined) {
+        // The first turn after a stop has the stop in it
+        if (now - this.turnedAt < COASTING_MS) this.cadence = rpm
+        this.turnedAt = now
+      } else if (now - this.turnedAt > COASTING_MS) this.cadence = 0
+      this.crank = crank
+    }
+    this.onData?.({ power, cadence: this.cadence })
+  }
+
+  disconnect() {
     this.device?.gatt?.disconnect()
   }
 }

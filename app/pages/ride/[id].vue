@@ -3,7 +3,7 @@
 import { buildCourse } from '~/lib/buildCourse'
 import { headingAt, pointAt, tunnelAt, valueAt, type Course } from '~/lib/course'
 import { encodeRide, type Sample } from '~/lib/fit'
-import { HeartRateMonitor, Trainer, hasWebBluetooth, type TrainerData } from '~/lib/ftms'
+import { HeartRateMonitor, PowerMeter, Trainer, hasWebBluetooth, type TrainerData } from '~/lib/ftms'
 import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
 import { createMap, maplibregl, showCourse } from '~/lib/map'
@@ -14,6 +14,7 @@ import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 
 const SETTINGS_KEY = 'dtwin-bike:settings'
 const AUTOSAVE_MS = 15_000
+const STALE_MS = 3000
 const CAMERAS = {
   chase: { label: '追走', back: 15, up: 5, ahead: 11 },
   drone: { label: 'ドローン', back: 90, up: 55, ahead: 25 },
@@ -31,6 +32,7 @@ const bluetooth = ref(false)
 const trainerName = ref('')
 const controllable = ref(false)
 const hrName = ref('')
+const meterName = ref('')
 /** Counts the times out of a tunnel into the light */
 const flash = ref(0)
 const demoPower = ref(180)
@@ -41,6 +43,8 @@ const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: u
 let map: maplibregl.Map | undefined
 let trainer: Trainer | undefined
 let monitor: HeartRateMonitor | undefined
+let meter: PowerMeter | undefined
+let pedals: { power: number; cadence?: number; at: number } | undefined
 let reading: TrainerData = {}
 let readingAt = -Infinity
 let heart: { bpm: number; at: number } | undefined
@@ -91,6 +95,33 @@ function toggleTrainer() {
     trainer = t
     trainerName.value = t.name
     controllable.value = t.controllable
+  })
+}
+
+function toggleMeter() {
+  if (meter) return meter.disconnect()
+  void pair(async () => {
+    const m = new PowerMeter()
+    m.onData = (d) => {
+      if (meter === m) pedals = { ...d, at: performance.now() }
+    }
+    m.onDisconnect = () => {
+      if (meter !== m) return
+      meter = undefined
+      pedals = undefined
+      meterName.value = ''
+      if (trainer) return
+      running.value = false
+      error.value = 'パワーメーターの接続が切れたので一時停止しました'
+    }
+    try {
+      await m.connect()
+    } catch (e) {
+      m.disconnect()
+      throw e
+    }
+    meter = m
+    meterName.value = m.name
   })
 }
 
@@ -174,16 +205,19 @@ function start(c: Course) {
     // A hidden tab stops drawing: ride through short gaps in small steps, drop long ones
     let due = Math.min(real, 5)
     const grade = valueAt(c, c.grade, s)
-    const live = !!trainer && now - readingAt < 3000
-    const power = trainer ? (live ? Math.max(0, reading.power ?? 0) : 0) : demoPower.value
-    const cadence = trainer ? (live ? reading.cadence : undefined) : demoPower.value > 0 ? 85 : 0
+    const live = !!trainer && now - readingAt < STALE_MS
+    // What the pedals say comes before what the trainer works out
+    const pedalling = pedals && now - pedals.at < STALE_MS ? pedals : undefined
+    const measured = !!trainer || !!meter
+    const power = measured ? Math.max(0, pedalling?.power ?? (live ? (reading.power ?? 0) : 0)) : demoPower.value
+    const cadence = measured ? (pedalling?.cadence ?? (live ? reading.cadence : undefined)) : demoPower.value > 0 ? 85 : 0
 
     if (running.value) {
       hud.time += due
       while (due > 0) {
         const dt = Math.min(due, 0.05)
         due -= dt
-        if (trainer && reading.power === undefined && reading.speed !== undefined) v += ((live ? reading.speed / 3.6 : 0) - v) * Math.min(1, dt * 2)
+        if (trainer && !meter && reading.power === undefined && reading.speed !== undefined) v += ((live ? reading.speed / 3.6 : 0) - v) * Math.min(1, dt * 2)
         else v = nextSpeed(v, power, valueAt(c, c.grade, s), dt, { mass: settings.rider + settings.bike, crr: 0.004, cda: 0.32 })
         s += v * dt
         hud.odo += v * dt
@@ -344,6 +378,9 @@ onBeforeUnmount(() => {
   // Give the last write a moment, so the trainer isn't left on a climb
   if (t) setTimeout(() => t.disconnect(), 500)
   monitor?.disconnect()
+  const m = meter
+  meter = undefined
+  m?.disconnect()
   void lock?.release()
   map?.remove()
   map = undefined
@@ -376,10 +413,12 @@ onBeforeUnmount(() => {
         </div>
         <div class="row">
           <button :disabled="!bluetooth" @click="toggleTrainer">{{ trainerName ? `✓ ${trainerName}` : 'トレーナー接続' }}</button>
+          <button :disabled="!bluetooth" @click="toggleMeter">{{ meterName ? `✓ ${meterName}` : 'パワーメーター接続' }}</button>
           <button :disabled="!bluetooth" @click="toggleHeart">{{ hrName ? `✓ ${hrName}` : '心拍計接続' }}</button>
         </div>
         <p v-if="!bluetooth" class="muted">Bluetooth 接続には Chrome / Edge が必要です</p>
-        <p v-if="!trainerName" class="muted">デモ走行 {{ demoPower }} W（↑ / ↓ で変更）</p>
+        <p v-if="!trainerName && meterName" class="muted">パワーメーターで走行中（負荷は変わりません）</p>
+        <p v-else-if="!trainerName" class="muted">デモ走行 {{ demoPower }} W（↑ / ↓ で変更）</p>
         <p v-else-if="!controllable" class="muted">パワーの読み取りのみ（負荷は変えられません）</p>
         <div class="row" role="group" aria-label="カメラ">
           <button v-for="(c, k) in CAMERAS" :key="k" :aria-pressed="camera === k" @click="camera = k">{{ c.label }}</button>
