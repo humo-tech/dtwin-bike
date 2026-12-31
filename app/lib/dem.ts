@@ -7,6 +7,20 @@ const URL_OF = (z: number, x: number, y: number) => `https://tiles.mapterhorn.co
 
 export const terrarium = (r: number, g: number, b: number) => r * 256 + g + b / 256 - 32768
 
+const KEEP = 24 // 1 MB each
+const cache = new Map<string, Promise<Float32Array | undefined>>()
+function tileAt(z: number, x: number, y: number) {
+  const key = `${z}/${x}/${y}`
+  let tile = cache.get(key)
+  if (!tile) {
+    tile = loadTile(z, x, y)
+    cache.set(key, tile)
+    tile.catch(() => cache.delete(key))
+    if (cache.size > KEEP) cache.delete(cache.keys().next().value!)
+  }
+  return tile
+}
+
 async function loadTile(z: number, x: number, y: number): Promise<Float32Array | undefined> {
   const res = await fetch(URL_OF(z, x, y))
   if (res.status === 404) return undefined // open sea, or no detail here
@@ -41,7 +55,7 @@ export async function sampleElevation(points: LngLat[], routeMetres: number): Pr
     Array.from({ length: CONCURRENCY }, async () => {
       for (let k = queue.pop(); k; k = queue.pop()) {
         const [x, y] = k.split('/').map(Number)
-        tiles.set(k, await loadTile(z, x!, y!))
+        tiles.set(k, await tileAt(z, x!, y!))
       }
     }),
   )

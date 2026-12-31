@@ -7,6 +7,7 @@ import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
 import { createMap, maplibregl, showCourse } from '~/lib/map'
 import { nextSpeed } from '~/lib/physics'
+import { pathAt, pathHeading } from '~/lib/roadPath'
 import { riderLayer } from '~/lib/riderLayer'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 
@@ -138,7 +139,7 @@ const onKey = (ev: KeyboardEvent) => {
 }
 
 function start(c: Course) {
-  const layer = riderLayer()
+  const layer = riderLayer(c, isLoop.value)
   // The plain boxes stand in until ours are up
   layer.city.onReady = () => map?.setLayoutProperty('buildings', 'visibility', 'none')
   map!.addLayer(layer)
@@ -148,6 +149,8 @@ function start(c: Course) {
   let wheel = 0
   let lean = 0
   let ground: number | undefined
+  let left = 0
+  let bend = 1
   let cam = { ...CAMERAS[camera.value] } as { back: number; up: number; ahead: number }
   let heading = headingAt(c, 0)
   let last = performance.now()
@@ -165,17 +168,17 @@ function start(c: Course) {
     const real = (now - last) / 1000
     last = now
     // A hidden tab stops drawing: ride through short gaps in small steps, drop long ones
-    let left = Math.min(real, 5)
+    let due = Math.min(real, 5)
     const grade = valueAt(c, c.grade, s)
     const live = !!trainer && now - readingAt < 3000
     const power = trainer ? (live ? Math.max(0, reading.power ?? 0) : 0) : demoPower.value
     const cadence = trainer ? (live ? reading.cadence : undefined) : demoPower.value > 0 ? 85 : 0
 
     if (running.value) {
-      hud.time += left
-      while (left > 0) {
-        const dt = Math.min(left, 0.05)
-        left -= dt
+      hud.time += due
+      while (due > 0) {
+        const dt = Math.min(due, 0.05)
+        due -= dt
         if (trainer && reading.power === undefined && reading.speed !== undefined) v += ((live ? reading.speed / 3.6 : 0) - v) * Math.min(1, dt * 2)
         else v = nextSpeed(v, power, valueAt(c, c.grade, s), dt, { mass: settings.rider + settings.bike, crr: 0.004, cda: 0.32 })
         s += v * dt
@@ -213,20 +216,27 @@ function start(c: Course) {
       wheel += (v / 0.33) * real
     } else v = 0
 
-    // Everything on screen follows the drawn terrain, which isn't quite the smoothed course
-    const at = pointAt(c, s)
     const soft = (k: number) => 1 - Math.exp(-k * Math.min(real, 0.5))
-    const here = terrainAt(at) ?? ground ?? valueAt(c, c.ele, s)
-    ground = ground === undefined || Math.abs(here - ground) > 30 ? here : ground + (here - ground) * soft(8)
+    // Everything on screen follows the drawn road, which isn't quite the smoothed course
+    layer.road.update(s)
+    left += (layer.road.keepLeft(s) - left) * soft(1.5)
+    const onRoad = (d: number) => {
+      const [e, n] = pathHeading(c, d)
+      return offset(pathAt(c, d), -n * left, e * left)
+    }
+    const at = onRoad(s)
+    const surface = layer.road.heightAt(s)
+    const here = surface ?? terrainAt(at) ?? ground ?? valueAt(c, c.ele, s)
+    ground = ground === undefined || Math.abs(here - ground) > 30 ? here : surface ?? ground + (here - ground) * soft(8)
     if (Math.abs(s - builtS) > 60 || now - builtAt > 3000) {
       builtS = s
       builtAt = now
       layer.scenery.rebuild(map!, c, s)
       layer.city.update(pointAt(c, s))
     }
-    const to = headingAt(c, s)
+    const to = pathHeading(c, s)
     // Eyes on the road ahead, not straight on
-    const gaze = s + 15 < c.length ? direction(at, pointAt(c, s + 25)) : to
+    const gaze = s + 15 < c.length ? direction(at, onRoad(s + 25)) : to
     const turn = heading[0] * to[1] - heading[1] * to[0]
     const h: [number, number] = [heading[0] + (gaze[0] - heading[0]) * soft(4), heading[1] + (gaze[1] - heading[1]) * soft(4)]
     const l = Math.hypot(...h)
@@ -236,14 +246,20 @@ function start(c: Course) {
     const want = CAMERAS[camera.value]
     const k = soft(2.5)
     cam = { back: cam.back + (want.back - cam.back) * k, up: cam.up + (want.up - cam.up) * k, ahead: cam.ahead + (want.ahead - cam.ahead) * k }
+    // In a bend it closes up, before the corner comes between
+    const before = pathHeading(c, Math.max(0, s - cam.back))
+    bend += (0.5 + 0.5 * Math.max(0, before[0] * to[0] + before[1] * to[1]) - bend) * soft(4)
     // Close behind, the camera keeps to the road already ridden, clear of the corner buildings
     const straight = offset(at, -heading[0] * cam.back, -heading[1] * cam.back)
-    const from = camera.value === 'chase' && s > cam.back ? pointAt(c, s - cam.back) : straight
-    const target = offset(at, heading[0] * cam.ahead, heading[1] * cam.ahead)
+    const from = camera.value === 'chase' && s > cam.back ? onRoad(s - cam.back * bend) : straight
+    // The chase camera looks past the rider, so they stay in the middle
+    const past = direction(from, at)
+    const aim = camera.value === 'chase' ? [past[0] * 0.8 + heading[0] * 0.2, past[1] * 0.8 + heading[1] * 0.2] : heading
+    const target = offset(at, aim[0]! * cam.ahead, aim[1]! * cam.ahead)
     // Never under a hillside
     const eye = Math.max(ground + cam.up, (terrainAt(from) ?? ground) + Math.min(cam.up, 3))
     layer.state = { visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: [(from[0] - at[0]) * 111_195 * Math.cos((at[1] * Math.PI) / 180), eye - ground, -(from[1] - at[1]) * 111_195], lean, crank, wheel }
-    const rise = ((terrainAt(target) ?? ground) - ground) * 0.6
+    const rise = ((layer.road.heightAt(Math.min(c.length, s + cam.ahead)) ?? terrainAt(target) ?? ground) - ground) * 0.6
     map!.jumpTo(map!.calculateCameraOptionsFromTo(new maplibregl.LngLat(...from), eye, new maplibregl.LngLat(...target), ground + Math.min(rise, eye - ground - 0.5)))
     map!.triggerRepaint()
 
@@ -282,6 +298,8 @@ onMounted(async () => {
   map = createMap(el.value!, { center: c.points[0], zoom: 16, pitch: 70, interactive: false, centerClampedToGround: false, fadeDuration: 0 })
   map.once('load', () => {
     showCourse(map!, c)
+    // The road itself is ours; the map's line only shows the way in the distance
+    map!.setPaintProperty('course-glow', 'line-opacity', 0.18)
     start(c)
   })
   window.addEventListener('keydown', onKey)

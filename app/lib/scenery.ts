@@ -1,5 +1,4 @@
-// Things going by, for a sense of speed: reflector posts along the route, and trees where
-// OpenStreetMap has woods. Rebuilt around the rider as they go.
+// Trees beside the road, where OpenStreetMap has woods. Rebuilt around the rider as they go.
 import { Color, ConeGeometry, CylinderGeometry, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
 import type { Position } from 'geojson'
 import { headingAt, pointAt, valueAt, type Course } from './course'
@@ -9,7 +8,6 @@ import type { maplibregl } from './map'
 const BEHIND = 80
 const AHEAD = 520
 const MAX_TREES = 700
-const MAX_POSTS = 80
 
 /** A steady pseudo-random number in 0..1, so a tree stays put between rebuilds */
 const hash = (n: number) => {
@@ -57,10 +55,9 @@ export class Scenery {
   anchor?: { at: LngLat; altitude: number }
   private crowns = new InstancedMesh(new ConeGeometry(1, 1, 7).translate(0, 0.5, 0), new MeshStandardMaterial({ roughness: 0.9, flatShading: true }), MAX_TREES)
   private trunks = new InstancedMesh(new CylinderGeometry(0.14, 0.2, 1, 5).translate(0, 0.5, 0), new MeshStandardMaterial({ color: '#3a2c48' }), MAX_TREES)
-  private posts = new InstancedMesh(new CylinderGeometry(0.05, 0.05, 1, 6).translate(0, 0.5, 0), new MeshStandardMaterial({ color: '#ffb27a', emissive: '#ff8a4c', emissiveIntensity: 1.6 }), MAX_POSTS)
 
   constructor() {
-    for (const m of [this.crowns, this.trunks, this.posts]) {
+    for (const m of [this.crowns, this.trunks]) {
       m.count = 0
       m.frustumCulled = false // the camera's matrix is MapLibre's, not one Three can cull by
       this.group.add(m)
@@ -89,12 +86,6 @@ export class Scenery {
       return offset(pointAt(c, d), n * metres, -e * metres)
     }
 
-    let posts = 0
-    for (let d = Math.ceil(from / 20) * 20; d <= to; d += 20) {
-      for (const w of [-5, 5]) if (posts < MAX_POSTS) this.posts.setMatrixAt(posts++, m.compose(place(side(d, w)), q, new Vector3(1, 1, 1)))
-    }
-    this.posts.count = posts
-
     const woods = woodsIn(map)
     let trees = 0
     for (let k = Math.ceil(from / 8); k * 8 <= to; k++) {
@@ -111,7 +102,7 @@ export class Scenery {
       }
     }
     this.crowns.count = this.trunks.count = trees
-    for (const mesh of [this.crowns, this.trunks, this.posts]) mesh.instanceMatrix.needsUpdate = true
+    for (const mesh of [this.crowns, this.trunks]) mesh.instanceMatrix.needsUpdate = true
     if (this.crowns.instanceColor) this.crowns.instanceColor.needsUpdate = true
   }
 

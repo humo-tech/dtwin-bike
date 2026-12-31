@@ -29,7 +29,7 @@ pnpm test && pnpm typecheck
 
 ## 街並み
 
-ライド中の建物は、OpenStreetMap の形と高さから Three.js で組み立てる（`app/lib/city.ts`、`cityMesh.ts`、`cityShader.ts`）。窓明かり・店先・看板・瓦屋根は形と高さから決めた想像で、実在の店や外観ではない。木は OSM の森林の中に立つ（`scenery.ts`）。
+ライド中の建物は、OpenStreetMap の形と高さから Three.js で組み立てる（`app/lib/city.ts`、`cityMesh.ts`、`cityShader.ts`）。窓明かり・店先・看板・瓦屋根は形と高さから決めた想像で、実在の店や外観ではない。走る道も Three.js で、幅と車線は OSM の道路種別から決め、路肩・ガードレール・街灯を付ける（`road.ts`、`roadPath.ts`、`roadShader.ts`）。路肩の光るラインは勾配の色。ほかの道・地形・水面・地名は MapLibre が描く。木は OSM の森林の中に立つ（`scenery.ts`）。
 
 ## Garmin 連携（2026 年 12 月時点）
 

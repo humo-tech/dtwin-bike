@@ -96,7 +96,7 @@ void main() {
   float along = clamp(dot(vFromRider - uCamera, sight) / max(dot(sight, sight), 0.01), 0.0, 0.93);
   // (dissolving towards the edge, by interleaved gradient noise)
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  if (distance(vFromRider, uCamera + sight * along) < 0.9 + 2.0 * grain * grain) discard;
+  if (distance(vFromRider, uCamera + sight * along) < 1.3 + 2.2 * grain * grain) discard;
 
   float len = vInfo.x;
   float height = vInfo.y;

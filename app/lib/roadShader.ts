@@ -1,0 +1,127 @@
+import { Color, DoubleSide, ShaderMaterial, Vector3 } from 'three'
+
+/** Metres between street lamps */
+export const LAMP_GAP = 32
+
+const vertexShader = /* glsl */ `
+attribute vec2 aRoad;  // metres right of the middle, and along the course (on a side: metres down)
+attribute vec4 aKind;  // half width, kind (0 path, 1 lane, 2 street, 3 main), lit, part (0 top, 1 side, 2 rail)
+attribute vec3 aSlope; // the slope's colour
+varying vec2 vRoad;
+varying vec4 vKind;
+varying vec3 vSlope;
+varying vec3 vNormal2;
+varying vec3 vFromRider;
+void main() {
+  vRoad = aRoad;
+  vKind = aKind;
+  vSlope = aSlope;
+  vNormal2 = normal;
+  vec4 p = modelMatrix * vec4(position, 1.0);
+  vFromRider = p.xyz;
+  // Far off, MapLibre's ground is coarser than the real one: lift the road clear of it
+  p.y += max(0.0, length(p.xz) - 80.0) * 0.006;
+  gl_Position = projectionMatrix * viewMatrix * p;
+}`
+
+const fragmentShader = /* glsl */ `
+uniform vec3 uFog;
+uniform vec3 uCamera;
+uniform float uLength;
+varying vec2 vRoad;
+varying vec4 vKind;
+varying vec3 vSlope;
+varying vec3 vNormal2;
+varying vec3 vFromRider;
+
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float band(float x, float a, float b, float w) {
+  return smoothstep(a - w, a + w, x) * (1.0 - smoothstep(b - w, b + w, x));
+}
+
+void main() {
+  float x = vRoad.x;
+  float s = vRoad.y;
+  float halfW = vKind.x;
+  float kind = vKind.y;
+  vec2 px = max(fwidth(vRoad), vec2(0.0005));
+  vec3 n = normalize(vNormal2);
+  vec3 base;
+  vec3 glow = vec3(0.0);
+
+  if (vKind.w > 1.5) {
+    base = vec3(0.62, 0.62, 0.70); // guard rail
+  } else if (vKind.w > 0.5) {
+    // The bank or the bridge's side: concrete in blocks
+    vec2 b = vec2(s / 1.2, x / 0.6);
+    float near = 1.0 - smoothstep(0.1, 0.5, max(px.x, px.y));
+    base = vec3(0.24, 0.23, 0.31) * (1.0 - near * 0.35 * (1.0 - band(fract(b.x), 0.03, 0.97, px.y) * band(fract(b.y), 0.05, 0.95, px.x)));
+  } else {
+    float fine = 1.0 - smoothstep(0.02, 0.09, max(px.x, px.y));
+    float paved = smoothstep(0.4, 0.6, kind);
+    vec3 asphalt = vec3(0.105, 0.105, 0.145) * (0.82 + 0.36 * noise(vRoad * vec2(0.5, 0.13)));
+    // Worn a little lighter where wheels go, and patched here and there
+    asphalt *= 1.0 + 0.16 * exp(-pow((abs(abs(x) - halfW * 0.5) - 0.75) * 2.4, 2.0));
+    vec2 patchCell = floor(vec2(x / 2.2, s / 9.0));
+    asphalt *= hash(patchCell + 3.0) > 0.88 ? 0.72 : 1.0;
+    asphalt *= 1.0 + fine * 0.55 * (hash(floor(vRoad * 55.0)) - 0.5);
+    vec3 dirt = vec3(0.22, 0.17, 0.17) * (0.65 + 0.7 * noise(vRoad * 1.6)) * (1.0 + fine * 0.5 * (hash(floor(vRoad * 30.0)) - 0.5));
+    base = mix(dirt, asphalt, paved);
+
+    float worn = 0.72 + 0.28 * noise(vRoad * vec2(9.0, 4.0));
+    float edge = band(abs(x), halfW - 0.62, halfW - 0.48, px.x) * paved;
+    float dash = band(fract(s / 10.0), 0.0, 0.5, px.y / 10.0);
+    float centre = band(abs(x), -1.0, 0.075, px.x) * step(1.5, kind);
+    vec3 white = vec3(0.80, 0.79, 0.86);
+    vec3 yellow = vec3(0.95, 0.60, 0.12);
+    float paint = max(edge, centre * (kind > 2.5 ? 1.0 : dash)) * worn;
+    base = mix(base, centre > edge && kind > 2.5 ? yellow : white, paint);
+
+    // Start and finish, in checks
+    float gate = max(band(s, 1.0, 3.0, px.y), band(s, uLength - 3.0, uLength - 1.0, px.y)) * step(abs(x), halfW - 0.7);
+    base = mix(base, vec3(mod(floor(x / 0.5) + floor(s / 0.5), 2.0) * 0.85 + 0.04), gate);
+
+    // Every kilometre, a bar across
+    float kmAt = floor(s / 1000.0 + 0.5) * 1000.0;
+    if (kmAt > 0.0) glow += vec3(0.10, 0.75, 0.66) * band(s, kmAt - 0.2, kmAt + 0.2, px.y) * step(abs(x), halfW - 0.7);
+
+    // Light strips down both sides tell the slope
+    float strip = band(abs(x), halfW - 0.22, halfW - 0.08, px.x);
+    // (on the level they fade: grey beside the white line would only double it)
+    float vivid = smoothstep(0.1, 0.45, max(vSlope.r, max(vSlope.g, vSlope.b)) - min(vSlope.r, min(vSlope.g, vSlope.b)));
+    glow += vSlope * vivid * strip * 1.2 + vSlope * vivid * 0.12 * exp(-max(0.0, halfW - abs(x)) * 1.6);
+
+    // Lamplight, from the left
+    float away = (fract(s / ${LAMP_GAP.toFixed(1)}) - 0.5) * ${LAMP_GAP.toFixed(1)};
+    vec2 pool = vec2(x + halfW - 1.2, away) / vec2(4.6, 7.0);
+    glow += vKind.z * base * vec3(1.0, 0.70, 0.42) * 4.2 * exp(-dot(pool, pool));
+
+    // The evening sky, off the asphalt, at a glancing angle
+    vec3 view = normalize(uCamera - vFromRider);
+    float glance = pow(1.0 - clamp(dot(view, n), 0.0, 1.0), 5.0);
+    glow += vec3(0.42, 0.20, 0.26) * glance * 0.45 * paved * (0.6 + 0.4 * noise(vRoad * vec2(1.2, 0.4)));
+  }
+
+  float sun = max(0.0, dot(n, normalize(vec3(-0.9, 0.35, -0.25))));
+  vec3 color = base * (vec3(0.28, 0.27, 0.44) + vec3(0.12, 0.11, 0.18) * max(0.0, n.y) + vec3(0.62, 0.30, 0.24) * sun) + glow;
+  color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / 1900.0, 1.5))));
+  gl_FragColor = vec4(color, 1.0);
+  #include <colorspace_fragment>
+}`
+
+export const roadMaterial = (length: number) =>
+  new ShaderMaterial({
+    vertexShader,
+    fragmentShader,
+    side: DoubleSide,
+    uniforms: { uFog: { value: new Color('#4a3058') }, uCamera: { value: new Vector3() }, uLength: { value: length } },
+  })

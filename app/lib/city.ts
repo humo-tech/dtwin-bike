@@ -1,15 +1,12 @@
 // The buildings round the rider, straight from the vector tiles: every one near by, and beyond
 // that only what stands out on the skyline
-import { VectorTile } from '@mapbox/vector-tile'
-import { PbfReader } from 'pbf'
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh } from 'three'
 import { CityMesh, ringArea, type Footprint, type Pt } from './cityMesh'
 import { cityMaterial } from './cityShader'
 import { sampleElevation } from './dem'
 import type { LngLat } from './geo'
+import { N, vectorTile } from './tiles'
 
-const Z = 14
-const N = 2 ** Z
 const NEAR = 1 // tiles either side of the rider's, about 2 km each in Japan
 const FAR = 2
 const SKYLINE_M = 45
@@ -29,9 +26,6 @@ interface Tile {
   mesh?: Mesh<BufferGeometry>
   dropped?: boolean
 }
-
-let template: Promise<string> | undefined
-const tileTemplate = () => (template ??= fetch('https://tiles.openfreemap.org/planet').then(async (r) => (await r.json()).tiles[0] as string))
 
 export class City {
   readonly group = new Group()
@@ -88,10 +82,7 @@ export class City {
   }
 
   private async build(t: Tile) {
-    const url = (await tileTemplate()).replace('{z}', String(Z)).replace('{x}', String(t.x)).replace('{y}', String(t.y))
-    const res = await fetch(url)
-    if (!res.ok) throw new Error(`${res.status}`)
-    const layer = new VectorTile(new PbfReader(new Uint8Array(await res.arrayBuffer()))).layers.building
+    const layer = (await vectorTile(t.x, t.y)).layers.building
     if (!layer) return
     const size = t.metres / N
     const k = size / layer.extent

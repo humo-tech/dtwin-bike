@@ -1,9 +1,11 @@
 // A cyclist on the map, in Three.js, sharing MapLibre's WebGL context and depth buffer
 import { BoxGeometry, CapsuleGeometry, Camera, Color, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Matrix4, Mesh, MeshStandardMaterial, Scene, SphereGeometry, TorusGeometry, Vector3, WebGLRenderer } from 'three'
 import type { CustomLayerInterface } from 'maplibre-gl'
+import type { Course } from './course'
 import type { LngLat } from './geo'
 import { maplibregl } from './map'
 import { City } from './city'
+import { Road } from './road'
 import { Scenery } from './scenery'
 
 export interface RiderState {
@@ -118,7 +120,8 @@ function buildCyclist() {
   return { root, pose }
 }
 
-export function riderLayer(): CustomLayerInterface & { state?: RiderState; scenery: Scenery; city: City } {
+export function riderLayer(course: Course, loop: boolean): CustomLayerInterface & { state?: RiderState; scenery: Scenery; city: City; road: Road } {
+  const road = new Road(course, loop)
   const city = new City()
   const scenery = new Scenery()
   let renderer: WebGLRenderer
@@ -130,7 +133,7 @@ export function riderLayer(): CustomLayerInterface & { state?: RiderState; scene
   cyclist.root.scale.setScalar(1.6) // a little larger than life, to read from the chase camera
   const sun = new DirectionalLight('#ffd0b0', 2.4)
   sun.position.set(-3, 4, 1)
-  scene.add(cyclist.root, scenery.group, city.group, sun, new HemisphereLight('#b9b4ff', '#3a2a55', 2))
+  scene.add(cyclist.root, scenery.group, city.group, road.group, sun, new HemisphereLight('#b9b4ff', '#3a2a55', 2))
 
   return {
     id: 'rider',
@@ -139,6 +142,7 @@ export function riderLayer(): CustomLayerInterface & { state?: RiderState; scene
     state: undefined,
     scenery,
     city,
+    road,
     onAdd(m, gl) {
       map = m as maplibregl.Map
       renderer = new WebGLRenderer({ canvas: map.getCanvas(), context: gl as WebGL2RenderingContext, antialias: true })
@@ -149,6 +153,7 @@ export function riderLayer(): CustomLayerInterface & { state?: RiderState; scene
       if (!s) return
       cyclist.root.visible = s.visible
       scenery.follow(s.at, s.altitude)
+      road.follow(s.at, s.altitude, s.camera)
       city.follow(s.at, s.altitude, s.camera, performance.now() / 1000)
       cyclist.pose(s.crank, s.wheel)
       // Yaw from -z (north) to the heading; the nose up on a climb; into the bend
@@ -164,6 +169,7 @@ export function riderLayer(): CustomLayerInterface & { state?: RiderState; scene
     },
     onRemove() {
       city.dispose()
+      road.dispose()
       scene.traverse((o) => {
         if (o instanceof Mesh) {
           o.geometry.dispose()
