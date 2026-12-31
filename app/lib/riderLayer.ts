@@ -6,6 +6,7 @@ import type { LngLat } from './geo'
 import { maplibregl } from './map'
 import { City } from './city'
 import { buildCyclist } from './cyclist'
+import { Milestones } from './milestones'
 import { Road } from './road'
 import { Scenery } from './scenery'
 
@@ -32,10 +33,11 @@ export interface RiderState {
   wheel: number
 }
 
-export function riderLayer(course: Course, loop: boolean): CustomLayerInterface & { state?: RiderState; scenery: Scenery; city: City; road: Road } {
+export function riderLayer(course: Course, loop: boolean, calm: boolean): CustomLayerInterface & { state?: RiderState; scenery: Scenery; city: City; road: Road; milestones: Milestones } {
   const road = new Road(course, loop)
   const city = new City()
   const scenery = new Scenery()
+  const milestones = new Milestones(course, loop, calm)
   let renderer: WebGLRenderer
   let map: maplibregl.Map
   const scene = new Scene()
@@ -45,7 +47,7 @@ export function riderLayer(course: Course, loop: boolean): CustomLayerInterface 
   cyclist.root.scale.setScalar(1.35) // a little larger than life, to read from the chase camera
   const sun = new DirectionalLight('#ffd0b0', 2.4)
   sun.position.set(-3, 4, 1)
-  scene.add(cyclist.root, scenery.group, city.group, road.group, sun, new HemisphereLight('#b9b4ff', '#3a2a55', 2))
+  scene.add(cyclist.root, scenery.group, city.group, road.group, milestones.group, sun, new HemisphereLight('#b9b4ff', '#3a2a55', 2))
 
   return {
     id: 'rider',
@@ -55,6 +57,7 @@ export function riderLayer(course: Course, loop: boolean): CustomLayerInterface 
     scenery,
     city,
     road,
+    milestones,
     onAdd(m, gl) {
       map = m as maplibregl.Map
       renderer = new WebGLRenderer({ canvas: map.getCanvas(), context: gl as WebGL2RenderingContext, antialias: true })
@@ -66,7 +69,8 @@ export function riderLayer(course: Course, loop: boolean): CustomLayerInterface 
       cyclist.root.visible = s.visible
       scenery.follow(s.at, s.altitude)
       road.follow(s.at, s.altitude, s.camera, s.inside)
-      city.group.visible = scenery.group.visible = !s.inside
+      city.group.visible = scenery.group.visible = milestones.group.visible = !s.inside
+      milestones.follow(s.at, s.altitude)
       city.follow(s.at, s.altitude, s.camera, performance.now() / 1000)
       cyclist.pose(s.crank, s.wheel)
       // Yaw from -z (north) to the heading; the nose up on a climb; into the bend
@@ -96,6 +100,7 @@ export function riderLayer(course: Course, loop: boolean): CustomLayerInterface 
     onRemove() {
       city.dispose()
       road.dispose()
+      milestones.dispose()
       scene.traverse((o) => {
         if (o instanceof Mesh) {
           o.geometry.dispose()

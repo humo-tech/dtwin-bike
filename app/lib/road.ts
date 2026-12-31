@@ -114,6 +114,7 @@ export class Road {
 
   /** Metres above the sea; undefined until that stretch is built */
   heightAt = (s: number) => this.look(s, 'heights')
+  widthAt = (s: number) => this.look(s, 'widths')
   /** How far left of the middle to ride: in Japan, the left lane's outer half */
   keepLeft = (s: number) => {
     const w = this.look(s, 'widths')

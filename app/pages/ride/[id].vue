@@ -219,7 +219,8 @@ const onKey = (ev: KeyboardEvent) => {
 }
 
 function start(c: Course) {
-  const layer = riderLayer(c, isLoop.value)
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const layer = riderLayer(c, isLoop.value, calm)
   // The plain boxes stand in until ours are up
   layer.city.onReady = () => map?.setLayoutProperty('buildings', 'visibility', 'none')
   map!.addLayer(layer)
@@ -240,7 +241,6 @@ function start(c: Course) {
   let gradeAt = 0
   let wasInside = false
   let fov = FOV
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
   let builtAt = -Infinity
   let builtS = -Infinity
 
@@ -306,6 +306,7 @@ function start(c: Course) {
     const soft = (k: number) => 1 - Math.exp(-k * Math.min(real, 0.5))
     // Everything on screen follows the drawn road, which isn't quite the smoothed course
     layer.road.update(s)
+    layer.milestones.update(hud.odo, s, layer.road, now / 1000)
     left += (layer.road.keepLeft(s) - left) * soft(1.5)
     const onRoad = (d: number) => {
       const [e, n] = pathHeading(c, d)
