@@ -57,7 +57,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.minimap { width: 200px; height: 200px; padding: 0; overflow: hidden; }
+.minimap { width: 200px; height: 200px; padding: 0; overflow: hidden; border: 2px solid rgb(243 242 255 / 85%); box-shadow: 0 0 0 1px rgb(11 14 32 / 70%), 0 6px 20px rgb(0 0 0 / 45%); }
+.minimap:hover { border-color: var(--accent); }
 .map { display: block; width: 100%; height: 100%; pointer-events: none; }
 </style>
 
