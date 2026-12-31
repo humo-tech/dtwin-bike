@@ -18,7 +18,7 @@ There is no linter. The tests don't render anything, so check visual changes in 
 
 ## Architecture
 
-Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which only proxies the Garmin API. Logic lives in `app/lib`; the two pages wire it together: `app/pages/index.vue` (planner) and `app/pages/ride/[id].vue` (the ride loop: power → `physics.ts` → distance `s` → camera, HUD, trainer grade, recording). Routes and rides are stored in IndexedDB (`store.ts`).
+Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which only proxies the Garmin and intervals.icu APIs. Logic lives in `app/lib`; the two pages wire it together: `app/pages/index.vue` (planner) and `app/pages/ride/[id].vue` (the ride loop: power → `physics.ts` → distance `s` → camera, HUD, trainer grade, recording). Routes and rides are stored in IndexedDB (`store.ts`).
 
 ### Waypoints to course
 
@@ -31,12 +31,12 @@ Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which
 
 ### Ride rendering
 
-MapLibre draws the terrain, ground, other roads, water, labels and sky (style in `map.ts`). The ridden road, buildings, trees, tunnels and rider are one Three.js scene inside a MapLibre custom layer (`riderLayer.ts`), sharing its WebGL context and depth buffer.
+MapLibre draws the terrain, ground, far roads, motorways, footpaths, water, labels and sky (style in `map.ts`). The ridden road, the streets within 150 m of it, buildings, trees, tunnels and rider are one Three.js scene inside a MapLibre custom layer (`riderLayer.ts`), sharing its WebGL context and depth buffer.
 
 - The scene is in metres centred on the rider: x east, y up, z south. The `follow` methods of `road`, `city` and `scenery` reposition their groups every frame.
 - The camera matrix is MapLibre's, so Three's frustum culling can't be relied on; hence `frustumCulled = false` on some meshes.
 - There are two height profiles. Physics, trainer grade and recordings use the smoothed `course`; anything on screen must use `road.heightAt(s)`, or it floats above or sinks into the road.
-- `roadPath.ts` is the pure, testable geometry; `road.ts` turns it into meshes in stretches. `city.ts` builds buildings per z14 vector tile. Their shapes and heights come from OSM; windows, shops, signs and roofs are invented.
+- `roadPath.ts` is the pure, testable geometry; `road.ts` turns it into meshes in stretches, and `sideStreets.ts` adds the streets round each stretch, blended to the ridden road's height. `crossroads.ts` (pure, testable) finds the junctions; they reach `roadShader.ts` as the `aMouth` attribute, which breaks lines and paints crossings. `city.ts` builds buildings per z14 vector tile. Their shapes and heights come from OSM; windows, shops, signs and roofs are invented.
 
 ### Tunnels (`tunnel.ts`)
 
@@ -46,8 +46,10 @@ MapLibre keeps its camera above the terrain and has no public way to turn that o
 - From outside, the mouth is cut through the terrain in two passes: mark the stencil, then wipe the depth. One pass doesn't work, because the depth test uses the `gl_FragDepth` being written.
 - The drone view falls back to the chase view near tunnels.
 
-### Garmin
+### Garmin and intervals.icu
 
 `server/api/garmin/*` uses Garmin's Personal API with `NUXT_GARMIN_API_KEY` (see `.env.example`). It is read-only and covers activities, not saved Courses. Rides therefore go out as a FIT file (`fit.ts`) that the user imports into Garmin Connect by hand, and courses come in as GPX / FIT files.
 
-These endpoints have no authentication and return the key owner's data. Don't expose the server publicly while a key is set.
+`server/api/intervals/*` uploads a ride's FIT to the owner of `NUXT_INTERVALS_API_KEY`.
+
+These endpoints have no authentication and act on the key owner's account. Don't expose the server publicly while a key is set.
