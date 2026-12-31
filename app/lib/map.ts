@@ -5,6 +5,7 @@ import type { ExpressionSpecification, LayerSpecification, StyleSpecification } 
 // MapLibre looks for its worker next to its own module, which bundling moves
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { FeatureCollection } from 'geojson'
+import { cumulative, type LngLat } from './geo'
 import { gradeRuns, tunnelAt, type Course } from './course'
 
 maplibregl.setWorkerUrl(workerUrl)
@@ -191,6 +192,55 @@ export function showCourse(map: maplibregl.Map, course: Course | undefined, hide
     { id: 'course-line', type: 'line', source: 'course', layout, paint: { 'line-color': ['get', 'color'], 'line-width': byZoom(8, 2.5, 14, 4.5, 19, 20) } },
     'buildings',
   )
+}
+
+/** While a route is being looked for: lights run from point to point. Returns its stop. */
+export function showSearch(map: maplibregl.Map, points: LngLat[]) {
+  const data: FeatureCollection = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } }] }
+  const source = map.getSource<maplibregl.GeoJSONSource>('search')
+  if (source) source.setData(data)
+  else {
+    map.addSource('search', { type: 'geojson', data })
+    map.addLayer({ id: 'search', type: 'line', source: 'search', paint: { 'line-color': '#35f0d8', 'line-width': 3, 'line-opacity': 0.55, 'line-dasharray': [1.5, 2] } })
+  }
+  map.setLayoutProperty('search', 'visibility', 'visible')
+
+  const LIGHTS = 9
+  const lights = Array.from({ length: LIGHTS }, (_, i) => {
+    const el = document.createElement('div')
+    el.className = 'search-light'
+    el.style.setProperty('--size', `${16 - i * 1.4}px`)
+    el.style.setProperty('--glow', String(1 - i / LIGHTS))
+    return new maplibregl.Marker({ element: el }).setLngLat(points[0]!).addTo(map)
+  })
+  const cum = cumulative(points)
+  const total = cum.at(-1)!
+  const at = (d: number): LngLat => {
+    let i = 1
+    while (i < points.length - 1 && cum[i]! < d) i++
+    const t = Math.max(0, Math.min(1, (d - cum[i - 1]!) / (cum[i]! - cum[i - 1]! || 1)))
+    const [a, b] = [points[i - 1]!, points[i]!]
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+  }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const LAP_MS = 1300
+  const from = performance.now()
+  let frame = 0
+  const step = (now: number) => {
+    // A comet: a head, and a tail that catches it up at the end
+    lights.forEach((m, i) => m.setLngLat(at(Math.max(0, Math.min(1, ((((now - from) / LAP_MS) % 1) * 1.2 - i * 0.022))) * total)))
+    frame = requestAnimationFrame(step)
+  }
+  if (!still) step(from)
+  let stopped = false
+  return () => {
+    // Once only: a later search may be showing by the time a stale one ends
+    if (stopped) return
+    stopped = true
+    cancelAnimationFrame(frame)
+    lights.forEach((m) => m.remove())
+    if (map.getLayer('search')) map.setLayoutProperty('search', 'visibility', 'none')
+  }
 }
 
 export function courseBounds(course: Course) {

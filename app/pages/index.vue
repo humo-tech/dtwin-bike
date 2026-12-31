@@ -5,7 +5,7 @@ import { pointAt, type Course } from '~/lib/course'
 import { encodeRide, readFitTrack } from '~/lib/fit'
 import type { LngLat } from '~/lib/geo'
 import { download, readGpx, writeGpx } from '~/lib/gpx'
-import { courseBounds, createMap, maplibregl, showCourse } from '~/lib/map'
+import { courseBounds, createMap, maplibregl, showCourse, showSearch } from '~/lib/map'
 import { findRoute } from '~/lib/routing'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 
@@ -90,8 +90,19 @@ function edit(points: LngLat[]) {
     // Lets a burst of clicks settle, and spares the public routing servers
     await new Promise((r) => setTimeout(r, 350))
     signal.throwIfAborted()
-    const { line, onRoads } = await findRoute(points, signal)
-    show(await buildCourse(line, signal))
+    // The old line would pass for the answer
+    show(undefined)
+    const stop = map!.isStyleLoaded() || map!.getSource('course') ? showSearch(map!, points) : undefined
+    signal.addEventListener('abort', () => stop?.())
+    let onRoads: boolean
+    try {
+      const found = await findRoute(points, signal)
+      onRoads = found.onRoads
+      busy.value = '勾配を調べています…'
+      show(await buildCourse(found.line, signal))
+    } finally {
+      stop?.()
+    }
     if (!onRoads) notice.value = '車道だけではつながらなかったので、自転車向けの経路にしました。歩道や細い道を通ることがあります。経由点を車道の上に動かすと直ることがあります。'
   })
 }
@@ -285,7 +296,7 @@ onBeforeUnmount(() => {
         </p>
       </section>
 
-      <p v-if="busy" class="muted" role="status">{{ busy }}</p>
+      <p v-if="busy" class="busy" role="status"><i aria-hidden="true" />{{ busy }}</p>
       <p v-if="notice" class="muted" role="status">{{ notice }}</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
 
@@ -333,6 +344,9 @@ onBeforeUnmount(() => {
 h1 { margin: 0; font-size: 20px; letter-spacing: 0.02em; }
 h2 { margin: 6px 0; font-size: 13px; color: var(--ink-2); }
 p { margin: 0; }
+.busy { display: flex; gap: 10px; align-items: center; color: var(--accent); }
+.busy i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgb(53 240 216 / 25%); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+@keyframes spin { to { rotate: 360deg; } }
 .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; max-height: 300px; overflow: auto; }
 .line { display: flex; gap: 6px; margin-bottom: 6px; }
 .item { flex: 1; text-align: left; min-width: 0; overflow-wrap: anywhere; }
@@ -349,5 +363,6 @@ p { margin: 0; }
 
 <style>
 .waypoint { width: 24px; height: 24px; border-radius: 50%; background: #35f0d8; color: #06201d; border: 2px solid #fff; font: 700 11px/20px system-ui; text-align: center; cursor: grab; }
+.search-light { width: var(--size); height: var(--size); border-radius: 50%; background: #d9fffa; opacity: var(--glow) !important; box-shadow: 0 0 14px 4px #35f0d8; pointer-events: none; }
 .cursor-dot { width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 12px #fff; }
 </style>
