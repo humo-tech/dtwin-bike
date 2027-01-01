@@ -12,6 +12,7 @@ import { isOutline, missed, MOST, readPoints, thinned, withoutSpurs } from '~/li
 import { findPlaces, type Place } from '~/lib/places'
 import { findRoad, findRoute } from '~/lib/routing'
 import { shelf, UNDO_MS } from '~/lib/shelf'
+import { few, ORDERS, type Order } from '~/lib/order'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 import { readText } from '~/lib/text'
 
@@ -37,6 +38,15 @@ const routeList = shelf<SavedRoute>(routes)
 const rideList = shelf<SavedRide>(rides)
 const { items: savedRoutes, gone: goneRoutes } = routeList
 const { items: savedRides, gone: goneRides } = rideList
+const ORDER_KEY = 'dtwin-bike:order'
+const order = ref<Order>('newest')
+const unfolded = ref(false)
+const ROUTES_SHOWN = 5
+const RIDES_SHOWN = 3
+const sortedRoutes = computed(() => [...savedRoutes.value].sort(ORDERS[order.value].by))
+const shownRoutes = computed(() => (unfolded.value ? sortedRoutes.value : few(sortedRoutes.value, ROUTES_SHOWN, (r) => r.id === savedId.value || r.id === renaming.id || goneRoutes.has(r.id))))
+const shownRides = computed(() => few(savedRides.value, RIDES_SHOWN, (r) => goneRides.has(r.id)))
+watch(order, (o) => localStorage.setItem(ORDER_KEY, o))
 const outline = reactive({ open: false, text: '' })
 /** The waypoints came from elsewhere and are only roughly where they should be */
 let rough = false
@@ -437,6 +447,8 @@ onMounted(async () => {
     localStorage.setItem(VIEW_KEY, JSON.stringify({ center: [lng, lat], zoom: map!.getZoom(), pitch: map!.getPitch(), bearing: map!.getBearing() }))
   })
   map.once('style.load', () => showCourse(map!, course.value))
+  const wanted = localStorage.getItem(ORDER_KEY)
+  if (wanted && Object.hasOwn(ORDERS, wanted)) order.value = wanted as Order
   await routeList.load()
   await rideList.load()
   if (hasServer) garmin.configured = await $fetch('/api/garmin/status').then((r) => r.configured, () => false)
@@ -524,10 +536,15 @@ onBeforeUnmount(() => {
       <p v-if="error" class="error" role="alert">{{ error }}</p>
 
       <section>
-        <h2>保存したルート</h2>
+        <div class="row titled">
+          <h2>保存したルート</h2>
+          <select v-if="savedRoutes.length > 1" v-model="order" aria-label="並び順">
+            <option v-for="(o, k) in ORDERS" :key="k" :value="k">{{ o.label }}</option>
+          </select>
+        </div>
         <p v-if="!savedRoutes.length" class="muted">まだありません</p>
         <TransitionGroup name="row">
-          <div v-for="r in savedRoutes" :key="r.id" class="line" :class="{ gone: goneRoutes.has(r.id) }">
+          <div v-for="r in shownRoutes" :key="r.id" class="line" :class="{ gone: goneRoutes.has(r.id) }">
             <form v-if="renaming.id === r.id" class="item naming" @submit.prevent="endRenaming(true)">
               <input id="rename" v-model="renaming.text" type="text" aria-label="ルートの名前" @keydown.esc="endRenaming(false)" @blur="endRenaming(true)" />
             </form>
@@ -538,12 +555,13 @@ onBeforeUnmount(() => {
             <button :aria-label="goneRoutes.has(r.id) ? `${r.name} を元に戻す` : `${r.name} を削除`" @click="toggleRoute(r, $event)">{{ goneRoutes.has(r.id) ? '元に戻す' : '×' }}</button>
           </div>
         </TransitionGroup>
+        <button v-if="savedRoutes.length > ROUTES_SHOWN" class="fold" :aria-expanded="unfolded" @click="unfolded = !unfolded">{{ unfolded ? '▴ 折りたたむ' : `▾ すべて表示（全 ${savedRoutes.length} 件）` }}</button>
       </section>
 
       <section v-if="savedRides.length">
-        <h2>走行記録</h2>
+        <h2>走行記録<template v-if="savedRides.length > RIDES_SHOWN">（直近 {{ RIDES_SHOWN }} 件）</template></h2>
         <TransitionGroup name="row">
-          <div v-for="r in savedRides" :key="r.id" class="line" :class="{ gone: goneRides.has(r.id) }">
+          <div v-for="r in shownRides" :key="r.id" class="line" :class="{ gone: goneRides.has(r.id) }">
             <button class="item" title="FIT をダウンロード" :disabled="goneRides.has(r.id)" @click="exportFit(r)">
               <span>{{ r.name }}</span><small v-if="goneRides.has(r.id)" class="muted">削除しました</small><small v-else class="muted">{{ new Date(r.startedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' }) }} ・ {{ km(r.samples.at(-1)?.dist ?? 0) }} km ・ FIT ↓</small>
             </button>
@@ -585,6 +603,9 @@ textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; 
 .search { flex-wrap: nowrap; }
 .search input { flex: 1; min-width: 0; }
 .search button { flex: none; }
+.titled { justify-content: space-between; }
+.titled select { padding: 2px 6px; border: 1px solid var(--line); border-radius: 8px; background: #171b36; font-size: 12px; }
+.fold { width: 100%; padding: 4px; font-size: 12px; color: var(--ink-2); }
 .box .line { margin: 0; }
 .brought { display: grid; gap: 6px; justify-items: start; }
 .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; max-height: 300px; overflow: auto; }
