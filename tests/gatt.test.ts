@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { GattError, reach, type Device, type Server } from '../app/lib/gatt'
+import { GattError, reach, subscribe, type Characteristic, type Device, type Server } from '../app/lib/gatt'
 
 const UNKNOWN = Object.assign(new Error('GATT operation failed for unknown reason.'), { name: 'NotSupportedError' })
 function device(connected = false) {
@@ -14,15 +14,15 @@ afterEach(() => void vi.useRealTimers())
 
 it('tries again on a fresh connection', async () => {
   const { d, gatt } = device()
-  let fails = 2
+  let fails = 1
   const tries: number[] = []
   const done = reach(d, async () => {
     if (fails-- > 0) throw UNKNOWN
   }, (n) => tries.push(n))
   await vi.runAllTimersAsync()
   await done
-  expect(tries).toEqual([0, 1, 2])
-  expect(gatt).toMatchObject({ connects: 3, cuts: 2, connected: true })
+  expect(tries).toEqual([0, 1])
+  expect(gatt).toMatchObject({ connects: 2, cuts: 1, connected: true })
 })
 
 it('says which step failed in the end, and why', async () => {
@@ -36,7 +36,7 @@ it('says which step failed in the end, and why', async () => {
   expect(e).toBeInstanceOf(GattError)
   expect(e.step).toBe('測定値の受信')
   expect(e.message).toContain('unknown reason')
-  expect(gatt.connects).toBe(4)
+  expect(gatt.connects).toBe(3)
 })
 
 it('gives up at once on a device without the service, and does not pass for a closed chooser', async () => {
@@ -64,4 +64,26 @@ it('leaves a line alone that something else of ours is using', async () => {
   await vi.runAllTimersAsync()
   await done
   expect(gatt.cuts).toBe(0)
+})
+
+it('waits for a device that wants pairing without cutting the line', async () => {
+  const { d, gatt } = device()
+  let refusals = 4
+  const c = { startNotifications: async () => {
+    if (refusals-- > 0) throw UNKNOWN
+  } } as unknown as Characteristic
+  const done = reach(d, async () => void (await subscribe(c)))
+  await vi.runAllTimersAsync()
+  await done
+  expect(gatt).toMatchObject({ connects: 1, cuts: 0 })
+})
+
+it('does not ask again once the line is gone', async () => {
+  let asked = 0
+  const c = { startNotifications: async () => {
+    asked++
+    throw Object.assign(new Error('gone'), { name: 'NetworkError' })
+  } } as unknown as Characteristic
+  await expect(subscribe(c)).rejects.toThrow('gone')
+  expect(asked).toBe(1)
 })

@@ -1,7 +1,7 @@
 // Over Web Bluetooth (Chrome): a smart trainer (the Fitness Machine Service: power, cadence and
 // speed, and the slope it should ride), a power meter (the Cycling Power Service), and a heart
 // rate monitor.
-import { reach, type Characteristic, type Device } from './gatt'
+import { DEVICE_INFORMATION, reach, subscribe, type Characteristic, type Device } from './gatt'
 
 const FTMS = 0x1826
 const INDOOR_BIKE_DATA = 0x2ad2
@@ -87,6 +87,7 @@ export class Trainer {
     const bluetooth = (navigator as unknown as { bluetooth: Bluetooth }).bluetooth
     const device = await bluetooth.requestDevice({
       filters: [{ services: [FTMS] }],
+      optionalServices: [DEVICE_INFORMATION],
     })
     this.device = device
     this.name = device.name ?? 'Trainer'
@@ -100,11 +101,11 @@ export class Trainer {
       })
       at('測定値の受信')
       data.oncharacteristicvaluechanged = () => this.onData?.(parseIndoorBikeData(data.value!))
-      await data.startNotifications()
+      await subscribe(data)
       if (!control) return
       at('負荷の操作')
       // The control point answers by indication; it has to be on before anything is written
-      await control.startNotifications()
+      await subscribe(control)
       await control.writeValueWithResponse(new Uint8Array([0x00])) // Request Control
       await control.writeValueWithResponse(new Uint8Array([0x07])) // Start or Resume
       this.control = control
@@ -171,7 +172,7 @@ export class PowerMeter {
 
   async connect() {
     const bluetooth = (navigator as unknown as { bluetooth: Bluetooth }).bluetooth
-    const device = await bluetooth.requestDevice({ filters: [{ services: [CYCLING_POWER] }] })
+    const device = await bluetooth.requestDevice({ filters: [{ services: [CYCLING_POWER] }], optionalServices: [DEVICE_INFORMATION] })
     this.device = device
     this.name = device.name ?? 'Power meter'
     await reach(device, async (server, at) => {
@@ -179,7 +180,7 @@ export class PowerMeter {
       const measurement = await (await server.getPrimaryService(CYCLING_POWER)).getCharacteristic(CYCLING_POWER_MEASUREMENT)
       at('測定値の受信')
       measurement.oncharacteristicvaluechanged = () => this.read(measurement.value!, performance.now())
-      await measurement.startNotifications()
+      await subscribe(measurement)
     }, this.onTry)
     device.addEventListener('gattserverdisconnected', () => this.onDisconnect?.())
   }
@@ -214,7 +215,7 @@ export class HeartRateMonitor {
 
   async connect() {
     const bluetooth = (navigator as unknown as { bluetooth: Bluetooth }).bluetooth
-    const device = await bluetooth.requestDevice({ filters: [{ services: [0x180d] }] })
+    const device = await bluetooth.requestDevice({ filters: [{ services: [0x180d] }], optionalServices: [DEVICE_INFORMATION] })
     this.device = device
     this.name = device.name ?? 'Heart rate'
     await reach(device, async (server, at) => {
@@ -225,7 +226,7 @@ export class HeartRateMonitor {
         const v = measurement.value!
         this.onData?.(v.getUint8(0) & 1 ? v.getUint16(1, true) : v.getUint8(1))
       }
-      await measurement.startNotifications()
+      await subscribe(measurement)
     }, this.onTry)
     device.addEventListener('gattserverdisconnected', () => this.onDisconnect?.())
   }

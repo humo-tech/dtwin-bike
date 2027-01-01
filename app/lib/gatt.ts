@@ -1,9 +1,11 @@
-// Getting through to a Bluetooth device. Chrome often fails just after connecting, and says no more
-// than "GATT operation failed for unknown reason": a fresh connection a moment later mostly works
+// Getting through to a Bluetooth device. On a Mac, Chrome has one message for whatever goes wrong,
+// "GATT operation failed for unknown reason": a device that's busy, or asleep, or wants pairing first
 
 // Just the slice of the Web Bluetooth API used here (lib.dom doesn't type it)
 export interface Characteristic extends EventTarget {
   value?: DataView
+  properties?: { notify: boolean; indicate: boolean; broadcast: boolean }
+  readValue(): Promise<DataView>
   oncharacteristicvaluechanged: (() => void) | null
   startNotifications(): Promise<Characteristic>
   writeValueWithResponse(value: BufferSource): Promise<void>
@@ -23,20 +25,58 @@ export interface Device extends EventTarget {
   }
 }
 
-const WAITS_MS = [500, 1200, 2500]
+const WAITS_MS = [800, 2000]
+/** Between tries on the same line. Cutting it would call off a pairing that's being asked about */
+const ASK_AGAIN_MS = [300, 1000, 3000, 5000]
 /** Chrome itself never gives up on a device that doesn't answer */
-const PATIENCE_MS = 12_000
+const PATIENCE_MS = 25_000
+/** Maker, model and firmware, which a page may read if it has asked for the service */
+export const DEVICE_INFORMATION = 0x180a
+const ABOUT = [0x2a29, 0x2a24, 0x2a26]
 
 export type Step = '接続' | '機能の確認' | '測定値の受信' | '負荷の操作'
 
 const ADVICE = 'ほかのアプリ・サイクルコンピューター・時計とつながっていたら切り、クランクを数回まわして起こしてから、もう一度お試しください'
+const PAIRING = '。ペアリングの確認が出たら許可してください。パソコンの Bluetooth 設定にこの機器が残っていれば、登録を削除すると直ることがあります'
 
 /** Says where it failed, and what to try */
 export class GattError extends Error {
-  constructor(readonly step: Step, override readonly cause: unknown) {
+  constructor(readonly step: Step, override readonly cause: unknown, about = '') {
     const why = cause instanceof Error ? cause.message : String(cause)
-    super((cause as Error)?.name === 'NotFoundError' ? `この機器には必要な機能がありません（${step}: ${why}）` : `「${step}」で失敗しました。${ADVICE}（${why}）`)
+    super((cause as Error)?.name === 'NotFoundError' ? `この機器には必要な機能がありません（${step}: ${why}）` : `「${step}」で失敗しました。${ADVICE}${step === '測定値の受信' ? PAIRING : ''}（${[why, about].filter(Boolean).join(' / ')}）`)
     this.name = 'GattError'
+  }
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** Turns the readings on, asking again for a while if the device won't yet */
+export async function subscribe(c: Characteristic) {
+  for (const wait of ASK_AGAIN_MS) {
+    try {
+      return await c.startNotifications()
+    } catch (e) {
+      // The line is gone, or it can't be done at all
+      if (['NetworkError', 'SecurityError', 'InvalidStateError'].includes((e as Error).name)) throw e
+      console.warn('Bluetooth: no readings yet', c.properties, e)
+      await pause(wait)
+    }
+  }
+  return c.startNotifications()
+}
+
+/** What the device says it is, for a report of what went wrong */
+async function describe(server: Server): Promise<string> {
+  try {
+    const service = await server.getPrimaryService(DEVICE_INFORMATION)
+    const said: string[] = []
+    for (const id of ABOUT) {
+      const v = await service.getCharacteristic(id).then((c) => c.readValue()).catch(() => undefined)
+      if (v) said.push(new TextDecoder().decode(v).replace(/\0/g, '').trim())
+    }
+    return said.filter(Boolean).join(' ')
+  } catch {
+    return ''
   }
 }
 
@@ -49,12 +89,14 @@ export async function reach(device: Device, setUp: (server: Server, at: (step: S
     onTry?.(attempt)
     let step: Step = '接続'
     let over = false
+    let line: Server | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const work = async () => {
         const server = await gatt.connect()
         // Too late: nobody waits for it any more
         if (over) throw new Error('timed out')
+        line = server
         await setUp(server, (s) => (step = s))
         if (!gatt.connected) throw new Error('disconnected')
       }
@@ -64,11 +106,13 @@ export async function reach(device: Device, setUp: (server: Server, at: (step: S
       return await Promise.race([work(), late])
     } catch (e) {
       over = true
-      if (!shared) gatt.disconnect()
       const name = (e as Error)?.name
-      if (attempt === WAITS_MS.length || name === 'NotFoundError' || name === 'SecurityError') throw new GattError(step, e)
+      const last = attempt === WAITS_MS.length || name === 'NotFoundError' || name === 'SecurityError'
+      const about = last && line && gatt.connected ? await Promise.race([describe(line), pause(2000).then(() => '')]) : ''
+      if (!shared) gatt.disconnect()
+      if (last) throw new GattError(step, e, [device.name, about].filter(Boolean).join(' '))
       console.warn(`Bluetooth, attempt ${attempt + 1}: ${step}`, e)
-      await new Promise((r) => setTimeout(r, WAITS_MS[attempt]))
+      await pause(WAITS_MS[attempt]!)
     } finally {
       clearTimeout(timer)
     }
