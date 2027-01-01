@@ -14,7 +14,7 @@ export interface Light {
 }
 /** Low, from the west-north-west; and high, from the south */
 export const DUSK: Light = { dusk: 1, day: 0, night: 0, sun: [-0.9, 0.35, -0.25] }
-export const DAY: Light = { dusk: 0, day: 1, night: 0, sun: [-0.45, 0.75, 0.5] }
+export const DAY: Light = { dusk: 0, day: 1, night: 0, sun: [-0.5, 0.8, 0.45] }
 export const NIGHT: Light = { dusk: 0, day: 0, night: 1, sun: DUSK.sun }
 const MOON = new Vector3(0.45, 0.8, 0.4)
 
@@ -132,9 +132,9 @@ export function setLight(l: Light, near = 0) {
   u.uLamp.value = 1 - l.day
   const mix = (c: Color, day: [number, number, number], night: [number, number, number]) =>
     c.setRGB(day[0] * l.day + night[0] * l.night, day[1] * l.day + night[1] * l.night, day[2] * l.day + night[2] * l.night)
-  mix(u.uAmbient.value, [0.29, 0.345, 0.46], [0.1, 0.115, 0.21])
+  mix(u.uAmbient.value, [0.2, 0.25, 0.37], [0.1, 0.115, 0.21])
   mix(u.uUp.value, [0.16, 0.17, 0.18], [0.04, 0.05, 0.09])
-  mix(u.uSun.value, [1.22, 1.12, 0.92], [0.1, 0.13, 0.22])
+  mix(u.uSun.value, [1.5, 1.37, 1.1], [0.1, 0.13, 0.22])
   // By night it's the moon
   u.uSunDir.value.set(...l.sun).normalize().lerp(MOON, l.night).normalize()
   u.uZenith.value.set(blend(l, [ZENITH[0], air.zenith ?? ZENITH[1], ZENITH[2]]))

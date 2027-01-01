@@ -94,14 +94,14 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
   cyclist.root.traverse((o) => (o.castShadow = o.receiveShadow = true))
   const unlight = onLight((l) => {
     sun.color.set(blend(l, ['#ffd0b0', '#fff4e0', '#a9b8ff']))
-    sun.intensity = between(l, [2.4, 3.8, 0.9])
+    sun.intensity = between(l, [2.4, 4.3, 0.9])
     // From behind the camera's side at dusk, or everything would be a silhouette
     toSun.set(-0.6, 0.8, 0.2).lerp(new Vector3(...l.sun).normalize(), l.day)
     sky.color.set(blend(l, ['#b9b4ff', '#dcecff', '#7f8ccc']))
     sky.groundColor.set(blend(l, ['#3a2a55', '#8c9a70', '#1c1a38']))
     // The rest of the sky's light comes from the environment
-    sky.intensity = between(l, [1.2, 1.1, 0.8])
-    scene.environmentIntensity = between(l, [0.9, 0.65, 1])
+    sky.intensity = between(l, [1.2, 0.9, 0.8])
+    scene.environmentIntensity = between(l, [0.9, 0.55, 1])
   })
   scene.add(ground.group, background.mesh, labels.group, cyclist.root, scenery.group, city.group, road.group, milestones.group, signs.group, water.group, streaks.group, sun, sun.target, sky)
 
