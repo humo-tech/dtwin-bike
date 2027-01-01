@@ -1,6 +1,6 @@
-// A tunnel round the road. MapLibre's ground can't have holes, so from outside each mouth first
-// wipes the depth behind it, and what's inside shows through; once the camera is in, the map
-// isn't seen at all (riderLayer draws the whole view)
+// A tunnel round the road. The ground has no holes, so from outside each mouth first
+// wipes the depth behind it, and what's inside shows through; once the camera is in, the ground
+// isn't drawn at all (`stage.ts`)
 import { haze } from './haze'
 import { LIGHT_GLSL, lightUniforms } from './light'
 import { AlwaysDepth, BufferGeometry, EqualStencilFunc, ReplaceStencilOp, DoubleSide, Float32BufferAttribute, Group, Mesh, ShaderMaterial, Vector3 } from 'three'

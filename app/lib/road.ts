@@ -1,5 +1,4 @@
-// The course as a road, in Three.js: built a stretch at a time ahead of the rider, on the same
-// ground the map shows
+// The course as a road: built a stretch at a time ahead of the rider, on the same ground as `ground.ts`
 import { BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, LineSegments, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DECK, buildBridge, runsOf, type BridgeParts } from './bridge'
@@ -273,7 +272,7 @@ export class Road {
       group.add(buildTunnel(sections, { start: !inside[a - 1] || rows[a]!.s === 0, end: !inside[b + 1] || rows[b]!.s === c.length }, this.tunnel))
       a = b
     }
-    group.traverse((o) => (o.frustumCulled = false)) // the camera's matrix is MapLibre's
+    group.traverse((o) => (o.frustumCulled = false)) // the shader lifts what's far off
 
     st.anchor = anchor
     st.heights = heights.slice(PAD, last + 1)

@@ -30,33 +30,35 @@ Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which
 - A file whose points are far apart is an outline, not a track (`outline.ts`, pure, testable): its points become waypoints for `findRoute()`, as pasted coordinates and Google Maps links do. `rough` in the planner marks such waypoints, for which short spurs are cut off the route.
 - `findLoop()` (`loop.ts`) makes a loop of a wanted length: a ring of points through the start, routed with BRouter `moped` and resized until the length is right, at most eight requests.
 - `places.ts` searches place names at Photon's public server, which is for occasional use: only on submit, never while typing, and with the map's position rounded.
-- `buildCourse()` resamples to 10 m and reads elevation from Mapterhorn DEM tiles (`dem.ts`). Much of the world has none below zoom 12; `dem.ts` then draws out the coarser tile, as MapLibre does, so the two stay level.
+- `buildCourse()` resamples to 10 m and reads elevation from Mapterhorn DEM tiles (`dem.ts`). Much of the world has none below zoom 12; `dem.ts` then draws out the coarser tile.
 - The DEM is the ground surface, so bridges and tunnels are interpolated in a straight line between their ends. BRouter does not return bridge or tunnel tags; `findStructures` in `streets.ts` matches the course against `brunnel` in the vector tiles instead.
 - Saved routes without `tunnels` predate that step; the ride page rebuilds and re-saves them.
 
 ### Ride rendering
 
-MapLibre draws the terrain, ground, far roads, motorways, footpaths, water, labels and sky (style in `map.ts`). The ridden road, the streets within 150 m of it, buildings, trees, tunnels and rider are one Three.js scene inside a MapLibre custom layer (`riderLayer.ts`), sharing its WebGL context and depth buffer.
+All of it is Three.js (`stage.ts`: renderer, camera, scene); MapLibre is only for the planner and the minimap (`map.ts`).
 
-- The map's own roads are cut out of its tiles along the course (`roadTiles.ts`, the `along://` protocol), and the coloured course line is not drawn on the ride page: both would show beside our road wherever it leaves the ground.
-- The scene is in metres centred on the rider: x east, y up, z south. Each part (`road`, `city`, `scenery`, `water`, …) has a `follow` that repositions its group every frame. A new one is wired up in `riderLayer.ts` in four places: added to the scene, followed, hidden while the camera is in a tunnel, and disposed.
-- The camera matrix is MapLibre's, so Three's frustum culling can't be relied on; hence `frustumCulled = false` on some meshes.
+- `ground.ts` is the land: squares of tiles z10 to z16, smaller near the rider, each with its heights from the DEM and a picture painted from the vector tiles (`groundPaint.ts`) in `ground.worker.ts`, off the main thread. It's painted in its colours by day only, and the shader lights it, so a change of light needs no repainting. `groundMesh.ts` is the pure, testable geometry. `ground.heightAt(p)` gives the height as drawn.
+- The roads along the course are cut out of that picture (`cutAlong.ts`): they would show beside our road wherever it leaves the ground. The streets within 150 m are meshes laid over it.
+- `sky.ts` and `labels.ts` (names of peaks and places) are the rest of what a map would show. The credits for the map data are on the ride page.
+- The scene is in metres centred on the rider: x east, y up, z south. Each part (`road`, `city`, `scenery`, `water`, …) has a `follow` that repositions its group every frame. A new one is wired up in `stage.ts` in four places: added to the scene, followed, hidden while the camera is in a tunnel, and disposed.
+- The shaders lift what's far off and groups move every frame, hence `frustumCulled = false` on many meshes.
 - There are two height profiles. Physics, trainer grade and recordings use the smoothed `course`; anything on screen must use `road.heightAt(s)`, or it floats above or sinks into the road.
 - `roadPath.ts` is the pure, testable geometry; `road.ts` turns it into meshes in stretches, and `sideStreets.ts` adds the streets round each stretch, blended to the ridden road's height. `crossroads.ts` (pure, testable) finds the junctions; they reach `roadShader.ts` as the `aMouth` attribute, which breaks lines and paints crossings. `city.ts` builds buildings per z14 vector tile. Their shapes and heights come from OSM; windows, shops, signs and roofs are invented. `signWords.ts` has the signs' words by country, which `country-coder` tells offline (half a megabyte, so it's imported only on the ride). `footprints.ts` (pure, testable) keeps two faces from sharing a place, which flickers: buildings across a tile's edge are cut there, and those inside others are dropped or raised.
-- `light.ts` holds the light: shares of dusk, day and night (`sun.ts` works them out from the clock and the place). Its uniforms are shared by every shader, which must light with `lit()` and scale lamplight by `uLamp`; Three.js materials follow through `onLight`, the map's colours through `setAir` in `map.ts`. New colours need a day version too. The map's paint has no transitions, because the terrain keeps what it drew mid-way.
+- `light.ts` holds the light: shares of dusk, day and night (`sun.ts` works them out from the clock and the place). Its uniforms are shared by every shader, which must light with `lit()` and scale lamplight by `uLamp`; Three.js materials follow through `onLight`, the haze is set there too. New colours need a day version too.
 - `foliage.ts` makes every leaf: cards with painted clusters (alpha-tested, so nothing needs sorting) round a dark heart, with the normals of the crown, not of the card. Its mipmaps are made by hand to keep their coverage, or trees would go bald in the distance. One `Foliage` is shared by `scenery.ts` and `roadside.ts`. A `Grove` draws each plant in one of three levels of detail, by distance. Nothing casts shadows.
-- A frame has 16 ms, and the map takes its share. Long work on the main thread is cut up: `scenery.ts` plants a little every frame, the road's stretches pause with `breathe()` (after which a stretch may have been dropped), and `roadTiles.ts` writes only the road layer anew.
+- A frame has 16 ms. Long work on the main thread is cut up: `scenery.ts` plants a little every frame, the road's stretches pause with `breathe()` (after which a stretch may have been dropped).
 - `wind.ts` (pure, testable) makes the gusts; `physics.ts` turns what the rider feels of them into drag, and into a slope for the trainer, whose own wind field stays 0. `windStreaks.ts` draws it, and not at all with reduced motion.
 - `milestones.ts` puts balloons at every kilometre *ridden*, so on a loop they move from lap to lap.
-- `water.ts` lays a moving surface over the map's flat blue within a tile or two, see-through further off so the two meet without a seam. The current follows OSM's `waterway` lines, which are drawn downstream; `waterShape.ts` is the testable geometry.
+- `water.ts` lays a moving surface over the ground's painted blue within a tile or two, see-through further off so the two meet without a seam. The current follows OSM's `waterway` lines, which are drawn downstream; `waterShape.ts` is the testable geometry.
 - `turns.ts` (pure, testable) finds the corners and `cornerSigns.ts` puts signs before and round them. A sign goes only where `road.covers` and `city.covers` find neither street nor building, so in a narrow alley there may be none.
 
 ### Tunnels (`tunnel.ts`)
 
-MapLibre keeps its camera above the terrain and has no public way to turn that off. So:
+The ground has no holes. So:
 
-- With the camera inside a tunnel, `riderLayer.ts` clears the buffers and draws the whole frame with its own `PerspectiveCamera`. Objects named `'outside'` are hidden.
-- From outside, the mouth is cut through the terrain in two passes: mark the stencil, then wipe the depth. One pass doesn't work, because the depth test uses the `gl_FragDepth` being written.
+- With the camera inside a tunnel, `stage.ts` hides the ground, the sky and the objects named `'outside'`.
+- From outside, the mouth is cut through the terrain in two passes: mark the stencil, then wipe the depth. One pass doesn't work, because the depth test uses the `gl_FragDepth` being written. The ground must be drawn before that (`renderOrder`).
 - The drone view falls back to the chase view near tunnels.
 
 ### Garmin

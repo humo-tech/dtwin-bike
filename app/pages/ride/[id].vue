@@ -9,12 +9,11 @@ import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
 import { keepKeys, loadKeys } from '~/lib/keys'
 import { findLandmarks } from '~/lib/landmarks'
-import { blend, DAY, DUSK, lightNow, NIGHT, OUTSIDE } from '~/lib/light'
-import { createMap, maplibregl, setAir, slimRoads } from '~/lib/map'
+import { blend, DAY, DUSK, lightNow, NIGHT, OUTSIDE, setLight } from '~/lib/light'
 import { nextSpeed, windGrade } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
-import { riderLayer } from '~/lib/riderLayer'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
+import { buildStage, type Stage } from '~/lib/stage'
 import { lightAt } from '~/lib/sun'
 import { Voice } from '~/lib/voice'
 import { felt, FORCES, QUARTERS, windAt, type Wind } from '~/lib/wind'
@@ -24,7 +23,7 @@ const { hasServer } = useRuntimeConfig().public
 const SETTINGS_KEY = 'dtwin-bike:settings'
 const AUTOSAVE_MS = 15_000
 const STALE_MS = 3000
-const FOV = 36.87 // MapLibre's own
+const FOV = 36.87
 const CAMERAS = {
   chase: { label: '追走', back: 15, up: 5, ahead: 11 },
   drone: { label: 'ドローン', back: 90, up: 55, ahead: 25 },
@@ -66,7 +65,7 @@ const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coa
 const rush = computed(() => settings.thrill / 70)
 const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: undefined as number | undefined, speed: 0, grade: 0, s: 0, odo: 0, time: 0, lap: 1, wind: 0, windTurn: 0 })
 
-let map: maplibregl.Map | undefined
+let stage: Stage | undefined
 let trainer: Trainer | undefined
 let monitor: HeartRateMonitor | undefined
 let meter: PowerMeter | undefined
@@ -252,12 +251,7 @@ const onKey = (ev: KeyboardEvent) => {
   ev.preventDefault()
 }
 
-function start(c: Course) {
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
-  const layer = riderLayer(c, isLoop.value, calm)
-  // The plain boxes stand in until ours are up
-  layer.city.onReady = () => map?.setLayoutProperty('buildings', 'visibility', 'none')
-  map!.addLayer(layer)
+function start(c: Course, stage: Stage, calm: boolean) {
   let s = 0
   let v = 0
   let open = 1
@@ -280,7 +274,7 @@ function start(c: Course) {
   let builtAt = -Infinity
   let builtS = -Infinity
 
-  const terrainAt = (p: [number, number]) => map!.queryTerrainElevation(p)
+  const terrainAt = (p: [number, number]) => stage.ground.heightAt(p)
 
   const step = (now: number) => {
     frame = requestAnimationFrame(step)
@@ -348,24 +342,25 @@ function start(c: Course) {
 
     const soft = (k: number) => 1 - Math.exp(-k * Math.min(real, 0.5))
     // Everything on screen follows the drawn road, which isn't quite the smoothed course
-    layer.road.update(s)
-    layer.milestones.update(hud.odo, s, layer.road, now / 1000)
-    layer.signs.update(s, layer.road, layer.city)
-    left += (layer.road.keepLeft(s) - left) * soft(1.5)
+    stage.road.update(s)
+    stage.milestones.update(hud.odo, s, stage.road, now / 1000)
+    stage.signs.update(s, stage.road, stage.city)
+    left += (stage.road.keepLeft(s) - left) * soft(1.5)
     const onRoad = (d: number) => {
       const [e, n] = pathHeading(c, d)
       return offset(pathAt(c, d), -n * left, e * left)
     }
     const at = onRoad(s)
-    const surface = layer.road.heightAt(s)
+    const surface = stage.road.heightAt(s)
     const here = surface ?? terrainAt(at) ?? ground ?? valueAt(c, c.ele, s)
     ground = ground === undefined || Math.abs(here - ground) > 30 ? here : surface ?? ground + (here - ground) * soft(8)
     if (Math.abs(s - builtS) > 60 || now - builtAt > 3000) {
       builtS = s
       builtAt = now
-      layer.scenery.rebuild(map!, c, s, (p) => layer.road.covers(p))
-      layer.city.update(pointAt(c, s))
-      layer.water.update(pointAt(c, s))
+      stage.scenery.rebuild(stage.ground, c, s, (p) => stage.road.covers(p))
+      stage.city.update(pointAt(c, s))
+      stage.water.update(pointAt(c, s))
+      stage.labels.update(pointAt(c, s), stage.ground)
     }
     const to = pathHeading(c, s)
     // Eyes on the road ahead, not straight on
@@ -391,7 +386,7 @@ function start(c: Course) {
     const straight = offset(at, -heading[0] * cam.back, -heading[1] * cam.back)
     const trail = s - cam.back * bend
     const from = (view === 'chase' || bore) && trail > 0 ? onRoad(trail) : straight
-    const inside = !!bore && trail > 0 && !!tunnelAt(c, trail) && layer.road.heightAt(trail) !== undefined
+    const inside = !!bore && trail > 0 && !!tunnelAt(c, trail) && stage.road.heightAt(trail) !== undefined
     if (wasInside && !inside) flash.value++
     wasInside = inside
     // The chase camera looks past the rider, so they stay in the middle
@@ -399,21 +394,18 @@ function start(c: Course) {
     const aim = view === 'chase' ? [past[0] * 0.8 + heading[0] * 0.2, past[1] * 0.8 + heading[1] * 0.2] : heading
     const target = offset(at, aim[0]! * cam.ahead, aim[1]! * cam.ahead)
     // Never under a hillside
-    const deck = layer.road.heightAt(Math.max(0, trail)) ?? ground
+    const deck = stage.road.heightAt(Math.max(0, trail)) ?? ground
     const eye = bore ? deck + Math.min(cam.up, 3.2) : Math.max(ground + cam.up, (terrainAt(from) ?? ground) + Math.min(cam.up, 3))
-    const rise = ((layer.road.heightAt(Math.min(c.length, s + cam.ahead)) ?? terrainAt(target) ?? ground) - ground) * 0.6
+    const rise = ((stage.road.heightAt(Math.min(c.length, s + cam.ahead)) ?? terrainAt(target) ?? ground) - ground) * 0.6
     const sight = ground + Math.min(rise, eye - ground - 0.5)
     const near = (p: [number, number], y: number): [number, number, number] => [(p[0] - at[0]) * 111_195 * Math.cos((at[1] * Math.PI) / 180), y - ground!, -(p[1] - at[1]) * 111_195]
     // The faster, the wider: what's beside the road goes by quicker
     const pace = Math.min(1, v / 15)
     const still = calm || view === 'drone' ? 0 : much
     fov += (FOV + 20 * still * pace - fov) * soft(1.5)
-    map!.setVerticalFieldOfView(fov)
     const roll = -lean * 0.3 * still
-    if (!calm) layer.streaks.update(Math.min(real, 0.1), wind, [heading[0] * v * Math.min(real, 0.1), heading[1] * v * Math.min(real, 0.1)], near(from, eye))
-    layer.state = { visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, roll, crank, wheel }
-    map!.jumpTo({ ...map!.calculateCameraOptionsFromTo(new maplibregl.LngLat(...from), eye, new maplibregl.LngLat(...target), sight), roll: (roll * 180) / Math.PI })
-    map!.triggerRepaint()
+    if (!calm) stage.streaks.update(Math.min(real, 0.1), wind, [heading[0] * v * Math.min(real, 0.1), heading[1] * v * Math.min(real, 0.1)], near(from, eye))
+    stage.render({ visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, fov, roll, crank, wheel })
 
     if (now - hudAt > 200) {
       hudAt = now
@@ -439,7 +431,7 @@ watch(settings, (v) => localStorage.setItem(SETTINGS_KEY, JSON.stringify(v)))
 function air() {
   if (!ready) return
   const sky = SKIES[settings.sky] ?? SKIES.now
-  setAir(map!, sky.light ?? lightAt(new Date(), course.value!.points[0]!), rush.value)
+  setLight(sky.light ?? lightAt(new Date(), course.value!.points[0]!), rush.value)
   outside.value = blend(lightNow(), OUTSIDE)
 }
 watch([rush, () => settings.sky], air)
@@ -466,12 +458,19 @@ onMounted(async () => {
   }
   route.value = found
   const c = found.course
-  map = createMap(el.value!, { center: c.points[0], zoom: 16, pitch: 70, interactive: false, centerClampedToGround: false, fadeDuration: 0 }, false, c)
-  map.once('load', () => {
-    slimRoads(map!, c.points[0]![1])
-    ready = true
-    air()
-    start(c)
+  ready = true
+  air()
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const mine = (stage = buildStage(el.value!, c, isLoop.value, calm))
+  const wait = () => {
+    mine.ground.follow(c.points[0]!, c.ele[0]!)
+    frame = requestAnimationFrame(wait)
+  }
+  wait()
+  void mine.ground.ready.then(() => {
+    if (stage !== mine) return // gone meanwhile
+    cancelAnimationFrame(frame)
+    start(c, mine, calm)
   })
   if (hasServer) serverSpeaks.value = await $fetch('/api/voice/status').then((r) => r.configured, () => false)
   window.addEventListener('keydown', onKey)
@@ -498,14 +497,21 @@ onBeforeUnmount(() => {
   meter = undefined
   m?.disconnect()
   void lock?.release()
-  map?.remove()
-  map = undefined
+  stage?.dispose()
+  stage = undefined
 })
 </script>
 
 <template>
   <main class="fill">
     <div ref="el" class="fill" />
+    <p class="credits">
+      © <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>
+      © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>
+      © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>
+      © <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">Mapterhorn</a>
+      標高: 国土地理院（測量法に基づく国土地理院長承認（使用）R 8JHs 131）
+    </p>
     <div v-if="flash" :key="flash" class="fill flash" :style="{ background: outside }" />
 
     <p v-if="missing" class="panel center">このルートは見つかりません。<NuxtLink to="/">戻る</NuxtLink></p>
@@ -616,6 +622,8 @@ onBeforeUnmount(() => {
 @keyframes flash { from { opacity: 0.85; } }
 @media (prefers-reduced-motion: reduce) { .flash { display: none; } }
 p { margin: 0; }
+.credits { position: absolute; right: 0; bottom: 0; padding: 1px 6px; font-size: 10px; color: var(--ink-2); background: rgb(14 17 38 / 55%); }
+.credits a { color: inherit; }
 .stats { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: max-content; display: flex; gap: 22px; padding: 8px 22px; align-items: end; white-space: nowrap; }
 .stats div { display: grid; justify-items: center; line-height: 1.1; }
 .stats b { font-size: 26px; font-variant-numeric: tabular-nums; min-width: 2.2ch; text-align: center; }

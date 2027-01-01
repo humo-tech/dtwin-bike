@@ -98,3 +98,28 @@ export async function sampleElevation(points: LngLat[], routeMetres: number): Pr
     )
   })
 }
+
+/** Heights at a square of corners, `n` + 1 each way and one more all round, from the corner of tile z/x/y:
+ * each `step` pixels from the next. The same heights as `sampleElevation` gives */
+export async function patch(z: number, left: number, top: number, n: number, step: number): Promise<Float32Array> {
+  const side = n + 3
+  const first = [left, top].map((v) => Math.floor((v - step - 0.5) / TILE)) as [number, number]
+  const last = [left, top].map((v) => Math.floor((v + (n + 1) * step + 0.5) / TILE)) as [number, number]
+  const wide = last[0] - first[0] + 1
+  const tiles = await Promise.all(
+    Array.from({ length: wide * (last[1] - first[1] + 1) }, (_, i) => {
+      const y = first[1] + Math.floor(i / wide)
+      return y < 0 || y >= 2 ** z ? undefined : tileAt(z, (first[0] + (i % wide) + 2 ** z) % 2 ** z, y)
+    }),
+  )
+  const at = (px: number, py: number) => tiles[(Math.floor(py / TILE) - first[1]) * wide + Math.floor(px / TILE) - first[0]]?.[(py & (TILE - 1)) * TILE + (px & (TILE - 1))] ?? 0
+  const out = new Float32Array(side * side)
+  for (let j = 0; j < side; j++) {
+    for (let i = 0; i < side; i++) {
+      // A corner lies between four pixels
+      const [x, y] = [left + (i - 1) * step - 1, top + (j - 1) * step - 1]
+      out[j * side + i] = (at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1)) / 4
+    }
+  }
+  return out
+}

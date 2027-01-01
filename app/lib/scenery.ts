@@ -4,7 +4,8 @@ import type { Position } from 'geojson'
 import { Grove, LEVELS, type Foliage, type Levels, type Stand } from './foliage'
 import { headingAt, pointAt, valueAt, type Course } from './course'
 import { offset, type LngLat } from './geo'
-import type { maplibregl } from './map'
+import type { Ground } from './ground'
+import { breathe, N, tilesRound, vectorTile } from './tiles'
 
 const BEHIND = 80
 const AHEAD = 520
@@ -34,23 +35,39 @@ function inside(p: LngLat, w: Wood): boolean {
   return hit
 }
 
-function* woodsIn(map: maplibregl.Map): Generator<void, Wood[]> {
+/** The woods of the tiles round these points, a few shapes at a time */
+async function woodsIn(points: LngLat[]): Promise<Wood[]> {
   const out: Wood[] = []
-  for (const f of map.querySourceFeatures('osm', { sourceLayer: 'landcover', filter: ['==', ['get', 'class'], 'wood'] })) {
-    yield // it's only now that its shape is read
-    const polygons = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : []
-    for (const rings of polygons) {
+  for (const [x, y] of tilesRound(points)) {
+    const layer = (await vectorTile(x, y)).layers.landcover
+    let since = performance.now()
+    for (let i = 0; i < (layer?.length ?? 0); i++) {
+      const f = layer!.feature(i)
+      if (f.type !== 3 || f.properties.class !== 'wood') continue
+      const { extent } = layer!
+      const rings = f.loadGeometry().map((ring) =>
+        ring.map((p): Position => [((x + p.x / extent) / N) * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + p.y / extent)) / N))) * 180) / Math.PI]),
+      )
       const box: Wood['box'] = [Infinity, Infinity, -Infinity, -Infinity]
-      for (const [x, y] of rings[0]!) {
-        box[0] = Math.min(box[0], x!)
-        box[1] = Math.min(box[1], y!)
-        box[2] = Math.max(box[2], x!)
-        box[3] = Math.max(box[3], y!)
+      for (const [lng, lat] of rings.flat()) {
+        box[0] = Math.min(box[0], lng!)
+        box[1] = Math.min(box[1], lat!)
+        box[2] = Math.max(box[2], lng!)
+        box[3] = Math.max(box[3], lat!)
       }
       out.push({ rings, box })
+      if (performance.now() - since > SLICE_MS) {
+        await breathe()
+        since = performance.now()
+      }
     }
   }
   return out
+}
+
+const beside = (c: Course, d: number, metres: number): LngLat => {
+  const [e, n] = headingAt(c, d)
+  return offset(pointAt(c, d), n * metres, -e * metres)
 }
 
 export class Scenery {
@@ -60,27 +77,34 @@ export class Scenery {
   private crowns: Grove
   private rounds: Grove
   private work?: Generator<void, void>
+  private looking = false
   private trunks = new InstancedMesh(new CylinderGeometry(0.14, 0.2, 1, 5).translate(0, 0.5, 0), new MeshStandardMaterial({ color: '#3a2c48' }), MAX_TREES)
 
   constructor(foliage: Foliage) {
     this.crowns = new Grove(LEVELS.conifer(), foliage.needles, 60, MAX_TREES)
     this.rounds = new Grove(LEVELS.tree().map((g) => g.scale(2, 2, 2).translate(0, 1, 0)) as Levels, foliage.broad, 60, MAX_TREES)
     this.trunks.count = 0
-    this.trunks.frustumCulled = false // the camera's matrix is MapLibre's, not one Three can cull by
+    this.trunks.frustumCulled = false // they're moved about, and always near
     this.group.add(this.trunks, ...this.crowns.meshes, ...this.rounds.meshes)
   }
 
   /** Starts planting afresh; `follow` carries it on a little every frame, since all at once would hold one up */
-  rebuild(map: maplibregl.Map, c: Course, s: number, onStreet: (p: LngLat) => boolean) {
-    this.work ??= this.planting(map, c, s, onStreet)
+  rebuild(ground: Ground, c: Course, s: number, onStreet: (p: LngLat) => boolean) {
+    if (this.work || this.looking) return
+    this.looking = true
+    const points: LngLat[] = []
+    for (let d = Math.max(0, s - BEHIND); d <= Math.min(c.length, s + AHEAD); d += 50) points.push(...[-90, 90].map((m) => beside(c, d, m)))
+    woodsIn(points)
+      .then((woods) => (this.work = this.planting(ground, woods, c, s, onStreet)), (e) => console.warn('Could not look up the woods', e))
+      .finally(() => (this.looking = false))
   }
 
-  private* planting(map: maplibregl.Map, c: Course, s: number, onStreet: (p: LngLat) => boolean): Generator<void, void> {
+  private* planting(ground: Ground, woods: Wood[], c: Course, s: number, onStreet: (p: LngLat) => boolean): Generator<void, void> {
     const at = pointAt(c, s)
-    const altitude = map.queryTerrainElevation(at) ?? valueAt(c, c.ele, s)
+    const altitude = ground.heightAt(at) ?? valueAt(c, c.ele, s)
     const metresLat = 111_195
     const metresLng = metresLat * Math.cos((at[1] * Math.PI) / 180)
-    const place = (p: LngLat) => new Vector3((p[0] - at[0]) * metresLng, (map.queryTerrainElevation(p) ?? altitude) - altitude, -(p[1] - at[1]) * metresLat)
+    const place = (p: LngLat) => new Vector3((p[0] - at[0]) * metresLng, (ground.heightAt(p) ?? altitude) - altitude, -(p[1] - at[1]) * metresLat)
 
     const from = Math.max(0, s - BEHIND)
     const to = Math.min(c.length, s + AHEAD)
@@ -89,12 +113,6 @@ export class Scenery {
     const clear = (p: LngLat) => road.every((r) => Math.hypot((r[0] - p[0]) * metresLng, (r[1] - p[1]) * metresLat) > 8)
 
     const q = new Quaternion()
-    const side = (d: number, metres: number): LngLat => {
-      const [e, n] = headingAt(c, d)
-      return offset(pointAt(c, d), n * metres, -e * metres)
-    }
-
-    const woods = yield* woodsIn(map)
     const trunks: Matrix4[] = []
     const cones: Stand[] = []
     const rounds: Stand[] = []
@@ -105,7 +123,7 @@ export class Scenery {
         const seed = k * 10 + i
         const metres = (i % 2 ? 1 : -1) * (9 + hash(seed) ** 1.6 * 85)
         if (bore && Math.abs(metres) < 18) continue // they'd stand in it
-        const p = offset(side(k * 8, metres), hash(seed + 0.3) * 6, hash(seed + 0.6) * 6)
+        const p = offset(beside(c, k * 8, metres), hash(seed + 0.3) * 6, hash(seed + 0.6) * 6)
         if (!clear(p) || !woods.some((w) => inside(p, w)) || onStreet(p)) continue
         const pos = place(p)
         const h = 6 + hash(seed + 0.1) * 8

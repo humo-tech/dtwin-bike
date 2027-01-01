@@ -1,4 +1,4 @@
-// The map: OpenStreetMap vector tiles (OpenFreeMap, OpenMapTiles schema) over Mapterhorn's
+// The planner's map and the minimap: OpenStreetMap vector tiles (OpenFreeMap, OpenMapTiles schema) over Mapterhorn's
 // terrain, in a style of our own: dusk, dark land, roads and buildings that glow
 import * as maplibregl from 'maplibre-gl'
 import type { ExpressionSpecification, LayerSpecification, StyleSpecification } from 'maplibre-gl'
@@ -6,9 +6,6 @@ import type { ExpressionSpecification, LayerSpecification, StyleSpecification } 
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import type { FeatureCollection } from 'geojson'
 import { cumulative, type LngLat } from './geo'
-import { haze } from './haze'
-import { blend, DUSK, setLight, type Light, type Shades } from './light'
-import { tilesAlong } from './roadTiles'
 import { gradeRuns, type Course } from './course'
 
 maplibregl.setWorkerUrl(workerUrl)
@@ -29,53 +26,46 @@ const road = (id: string, classes: string[], color: string, minzoom: number, ...
   paint: { 'line-color': color, 'line-width': byZoom(...width), 'line-opacity': ['match', ['get', 'brunnel'], 'tunnel', 0.35, 1] },
 })
 
-/** Every colour of the map: at dusk, by day, and by night where that isn't just darker */
-const COLOURS = {
-  ground: ['#171b36', '#a9b98c'],
-  wood: ['#12353c', '#4c8653'],
-  farmland: ['#24304a', '#c3c98b'],
-  grass: ['#1a4044', '#87b873'],
-  park: ['#15454a', '#6fae68'],
-  highlight: ['#8b5f86', '#fff6dc'],
-  shadow: ['#060818', '#2f4d45'],
-  accent: ['#1d2150', '#6f8f6a'],
-  water: ['#0d3f66', '#4a9bca'],
-  shore: ['#2fb4d8', '#eaf8fc'],
-  river: ['#1f7aa8', '#5aaad6'],
-  rail: ['#5f8f9c', '#7b838a'],
-  roadName: ['#c5c4ea', '#38425c', '#a6a8d0'],
-  peak: ['#ffd3b0', '#5b3a20', '#cfb09c'],
-  place: ['#f1f0ff', '#1d2740', '#cfd2f0'],
-  halo: ['#12152e', '#ffffff'],
-  path: ['#4a4f7c', '#b3a78c'],
-  minor: ['#4d5488', '#9297a0'],
-  secondary: ['#6b6fae', '#9da0aa'],
-  primary: ['#9a83c4', '#aaa8b0'],
-  motorway: ['#c98aa6', '#c0a090'],
-  building0: ['#343a6e', '#cfc8bd'],
-  building1: ['#4c4f94', '#c9ccd2'],
-  building2: ['#7a68bd', '#b9c3d2'],
-  building3: ['#e08fb0', '#aebfd4'],
-  // The streets as the ride page has them: thinner, and nearer to ours
-  minorSlim: ['#30325a', '#7f838d'],
-  secondarySlim: ['#363861', '#858993'],
-  primarySlim: ['#3e3c68', '#8b8d96'],
-} satisfies Record<string, Shades>
-type Colours = Record<keyof typeof COLOURS, string>
-const coloursIn = (l: Light) => Object.fromEntries(Object.entries(COLOURS).map(([k, v]) => [k, blend(l, v as Shades)])) as Colours
+/** Every colour of the map */
+const c = {
+  ground: '#171b36',
+  wood: '#12353c',
+  farmland: '#24304a',
+  grass: '#1a4044',
+  park: '#15454a',
+  highlight: '#8b5f86',
+  shadow: '#060818',
+  accent: '#1d2150',
+  water: '#0d3f66',
+  shore: '#2fb4d8',
+  river: '#1f7aa8',
+  rail: '#5f8f9c',
+  roadName: '#c5c4ea',
+  peak: '#ffd3b0',
+  place: '#f1f0ff',
+  halo: '#12152e',
+  path: '#4a4f7c',
+  minor: '#4d5488',
+  secondary: '#6b6fae',
+  primary: '#9a83c4',
+  motorway: '#c98aa6',
+  building0: '#343a6e',
+  building1: '#4c4f94',
+  building2: '#7a68bd',
+  building3: '#e08fb0',
+}
 
-const skyIn = (l: Light, near = 0) => ({
-  'sky-color': blend(l, ['#141a44', '#3f8ddd', '#050918']),
-  'horizon-color': blend(l, ['#f0776c', '#cfe6f6', '#27336b']),
-  'fog-color': blend(l, ['#4a3566', '#bcd6e6', '#121833']),
+const SKY = {
+  'sky-color': '#141a44',
+  'horizon-color': '#f0776c',
+  'fog-color': '#4a3566',
   'sky-horizon-blend': 0.75,
   'horizon-fog-blend': 0.7,
-  'fog-ground-blend': Math.max(0.05, 0.55 - 0.4 * near),
+  'fog-ground-blend': 0.55,
   'atmosphere-blend': 0,
-})
+}
 
-function style(l: Light = DUSK): StyleSpecification {
-  const c = coloursIn(l)
+function style(): StyleSpecification {
   const dem = { type: 'raster-dem' as const, url: 'https://tiles.mapterhorn.com/tilejson.json', tileSize: 512, encoding: 'terrarium' as const, maxzoom: 14 }
   return {
     version: 8,
@@ -86,11 +76,9 @@ function style(l: Light = DUSK): StyleSpecification {
       terrain: dem,
       shade: dem,
     },
-    // The ground is drawn once and kept: a colour on its way to another would stay halfway
-    transition: { duration: 0, delay: 0 },
     terrain: { source: 'terrain', exaggeration: 1 },
-    sky: skyIn(l),
-    light: { anchor: 'map', color: blend(l, ['#ffc7a8', '#ffffff']), intensity: 0.45, position: [1.3, 285, 60] },
+    sky: SKY,
+    light: { anchor: 'map', color: '#ffc7a8', intensity: 0.45, position: [1.3, 285, 60] },
     layers: [
       { id: 'ground', type: 'background', paint: { 'background-color': c.ground } },
       {
@@ -194,16 +182,10 @@ function flat(): StyleSpecification {
   }
 }
 
-/** For a ride along `course` the map leaves out the roads under it */
-export function createMap(container: HTMLElement, options: Partial<maplibregl.MapOptions> = {}, plain = false, course?: Course) {
-  const s = plain ? flat() : style()
-  if (course) {
-    maplibregl.addProtocol('along', tilesAlong(course))
-    s.sources.osm = { type: 'vector', url: 'along://planet' }
-  }
+export function createMap(container: HTMLElement, options: Partial<maplibregl.MapOptions> = {}, plain = false) {
   return new maplibregl.Map({
     container,
-    style: s,
+    style: plain ? flat() : style(),
     maxPitch: 85,
     localIdeographFontFamily: "'Hiragino Sans', 'Noto Sans JP', sans-serif",
     attributionControl: {
@@ -213,34 +195,6 @@ export function createMap(container: HTMLElement, options: Partial<maplibregl.Ma
     },
     ...options,
   })
-}
-
-/** Metres as a line width, right at every zoom */
-const metres = (m: number, lat: number) => {
-  const at = (z: number) => (m * 512 * 2 ** z) / (40_075_017 * Math.cos((lat * Math.PI) / 180))
-  return ['interpolate', ['exponential', 2], ['zoom'], 10, at(10), 22, at(22)] as unknown as ExpressionSpecification
-}
-
-/** For the ride: the map's streets no wider than ours, which are laid over them near by */
-export function slimRoads(map: maplibregl.Map, lat: number) {
-  for (const [id, wide] of [['minor', 3.6], ['secondary', 6], ['primary', 7.6]] as const) map.setPaintProperty(id, 'line-width', metres(wide, lat))
-}
-
-/** The ride's light, on the map and on everything of ours. `near` is how close the haze comes: 0 for hardly, 1 for a few hundred metres, and beyond */
-export function setAir(map: maplibregl.Map, l: Light, near: number) {
-  haze.value = 1900 * 0.34 ** near
-  setLight(l)
-  map.setSky(skyIn(l, near))
-  const c = coloursIn(l)
-  const slim: Record<string, string> = { minor: c.minorSlim, secondary: c.secondarySlim, primary: c.primarySlim }
-  const { layers, light } = style(l)
-  map.setLight(light!)
-  for (const layer of layers) {
-    for (const [name, value] of Object.entries(layer.paint ?? {})) {
-      if (!name.endsWith('color')) continue
-      map.setPaintProperty(layer.id, name as 'line-color', name === 'line-color' && slim[layer.id] ? slim[layer.id]! : value)
-    }
-  }
 }
 
 /** Draws the course, coloured by slope, with a glow under it; undefined clears it */

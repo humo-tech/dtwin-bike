@@ -1,17 +1,18 @@
-// A cyclist on the map, in Three.js, sharing MapLibre's WebGL context and depth buffer
-import { Camera, DirectionalLight, HemisphereLight, Matrix4, Mesh, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
-import type { CustomLayerInterface } from 'maplibre-gl'
+// The ride, in Three.js: the land, all that stands on it, and the cyclist, who is always in the middle
+import { Color, DirectionalLight, HemisphereLight, Mesh, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
 import type { Course } from './course'
 import type { LngLat } from './geo'
-import { maplibregl } from './map'
 import { between, blend, onLight } from './light'
 import { City } from './city'
 import { buildCyclist } from './cyclist'
 import { CornerSigns } from './cornerSigns'
 import { Foliage } from './foliage'
+import { Ground } from './ground'
+import { Labels } from './labels'
 import { Milestones } from './milestones'
 import { Road } from './road'
 import { Scenery } from './scenery'
+import { Sky } from './sky'
 import { Water } from './water'
 import { WindStreaks } from './windStreaks'
 
@@ -28,9 +29,11 @@ export interface RiderState {
   camera: [number, number, number]
   /** Where the camera looks, likewise */
   target: [number, number, number]
-  /** The camera is in a tunnel, where the map can't follow */
+  /** The camera is in a tunnel, where nothing outside is seen */
   inside: boolean
   lean: number
+  /** Degrees, from top to bottom */
+  fov: number
   /** Radians the view tips, clockwise */
   roll: number
   /** Radians */
@@ -38,7 +41,20 @@ export interface RiderState {
   wheel: number
 }
 
-export function riderLayer(course: Course, loop: boolean, calm: boolean): CustomLayerInterface & { state?: RiderState; scenery: Scenery; city: City; road: Road; milestones: Milestones; signs: CornerSigns; water: Water; streaks: WindStreaks } {
+/** What's seen where the land and the sky aren't */
+const DARK = new Color('#3a1a0a')
+/** Sharper than this costs more than it shows */
+const SHARPEST = 2
+
+export type Stage = ReturnType<typeof buildStage>
+
+export function buildStage(container: HTMLElement, course: Course, loop: boolean, calm: boolean) {
+  const renderer = new WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' })
+  renderer.setClearColor(DARK)
+  container.append(renderer.domElement)
+  const ground = new Ground(course)
+  const background = new Sky()
+  const labels = new Labels()
   const foliage = new Foliage()
   const road = new Road(course, loop, foliage)
   const city = new City()
@@ -47,10 +63,8 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
   const signs = new CornerSigns(course, loop)
   const water = new Water()
   const streaks = new WindStreaks()
-  let renderer: WebGLRenderer
-  let map: maplibregl.Map
   const scene = new Scene()
-  const camera = new Camera()
+  const camera = new PerspectiveCamera(37, 1, 0.3, 60_000)
   const cyclist = buildCyclist()
   cyclist.root.rotation.order = 'YXZ'
   cyclist.root.scale.setScalar(1.35) // a little larger than life, to read from the chase camera
@@ -65,13 +79,22 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
     sky.groundColor.set(blend(l, ['#3a2a55', '#8c9a70', '#1c1a38']))
     sky.intensity = between(l, [2, 2.6, 1.3])
   })
-  scene.add(cyclist.root, scenery.group, city.group, road.group, milestones.group, signs.group, water.group, streaks.group, sun, sky)
+  scene.add(ground.group, background.mesh, labels.group, cyclist.root, scenery.group, city.group, road.group, milestones.group, signs.group, water.group, streaks.group, sun, sky)
+
+  const fit = () => {
+    const { clientWidth: w, clientHeight: h } = container
+    if (!w || !h) return
+    renderer.setPixelRatio(Math.min(SHARPEST, devicePixelRatio))
+    renderer.setSize(w, h)
+    camera.aspect = w / h
+  }
+  const resized = new ResizeObserver(fit)
+  resized.observe(container)
+  fit()
 
   return {
-    id: 'rider',
-    type: 'custom',
-    renderingMode: '3d',
-    state: undefined,
+    ground,
+    labels,
     scenery,
     city,
     road,
@@ -79,50 +102,36 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
     signs,
     water,
     streaks,
-    onAdd(m, gl) {
-      map = m as maplibregl.Map
-      renderer = new WebGLRenderer({ canvas: map.getCanvas(), context: gl as WebGL2RenderingContext, antialias: true })
-      renderer.autoClear = false
-    },
-    render(_gl, args) {
-      const s = this.state
-      if (!s) return
+    render(s: RiderState) {
+      const now = performance.now() / 1000
       cyclist.root.visible = s.visible
+      for (const o of [ground, scenery, city, milestones, signs, water, labels]) o.group.visible = !s.inside
+      background.mesh.visible = !s.inside
+      ground.follow(s.at, s.altitude)
+      labels.follow(s.at, s.altitude)
       scenery.follow(s.at, s.altitude)
       road.follow(s.at, s.altitude, s.camera, s.inside)
-      city.group.visible = scenery.group.visible = milestones.group.visible = signs.group.visible = water.group.visible = !s.inside
       milestones.follow(s.at, s.altitude)
       signs.follow(s.at, s.altitude)
-      city.follow(s.at, s.altitude, s.camera, performance.now() / 1000)
-      water.follow(s.at, s.altitude, s.camera, performance.now() / 1000)
+      city.follow(s.at, s.altitude, s.camera, now)
+      water.follow(s.at, s.altitude, s.camera, now)
       // These live round the rider, and hide themselves when it's calm
       if (s.inside) streaks.group.visible = false
       cyclist.pose(s.crank, s.wheel)
       // Yaw from -z (north) to the heading; the nose up on a climb; into the bend
       cyclist.root.rotation.set(Math.atan(s.grade / 100), Math.atan2(-s.heading[0], s.heading[1]), s.lean)
-      const m = maplibregl.MercatorCoordinate.fromLngLat(s.at, s.altitude)
-      const k = m.meterInMercatorCoordinateUnits()
-      // Local metres (x east, y up, -z north) to Mercator (x east, y south, z up)
-      const local = new Matrix4().makeTranslation(m.x, m.y, m.z).scale(new Vector3(k, -k, k)).multiply(new Matrix4().makeRotationX(Math.PI / 2))
-      camera.projectionMatrix.fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]).multiply(local)
-      renderer.resetState()
-      renderer.clearStencil()
-      if (s.inside) {
-        // MapLibre keeps its camera above ground: down here the view is all ours
-        const { width, height } = map.getCanvas()
-        const view = new PerspectiveCamera((args.fov * 180) / Math.PI, width / height, 0.1, 4000)
-        view.position.set(...s.camera)
-        view.lookAt(...s.target)
-        view.rotateZ(-s.roll)
-        view.updateMatrixWorld()
-        camera.projectionMatrix.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse)
-        renderer.setClearColor('#3a1a0a')
-        renderer.clear()
-      }
+      camera.fov = s.fov
+      camera.position.set(...s.camera)
+      camera.lookAt(...s.target)
+      camera.rotateZ(-s.roll)
+      camera.updateProjectionMatrix()
       renderer.render(scene, camera)
-      renderer.resetState()
     },
-    onRemove() {
+    dispose() {
+      resized.disconnect()
+      ground.dispose()
+      background.dispose()
+      labels.dispose()
       city.dispose()
       road.dispose()
       foliage.dispose()
@@ -138,6 +147,7 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
         }
       })
       renderer.dispose()
+      renderer.domElement.remove()
     },
   }
 }

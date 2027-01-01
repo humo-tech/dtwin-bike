@@ -1,6 +1,7 @@
 // The light of the scene, and the one place it's set: dusk as the app was drawn, day, night, or between. Every
-// shader of ours shares these uniforms; the map's colours are in map.ts
+// shader of ours shares these uniforms
 import { Color, Vector3 } from 'three'
+import { haze } from './haze'
 
 /** Shares of each, adding up to 1 */
 export interface Light {
@@ -73,7 +74,9 @@ export function onLight(f: (l: Light) => void): () => void {
   return () => listeners.delete(f)
 }
 
-export function setLight(l: Light) {
+/** `near` is how close the haze comes: 0 for hardly, 1 for a few hundred metres, and beyond */
+export function setLight(l: Light, near = 0) {
+  haze.value = 1900 * 0.34 ** near
   current = l
   const u = lightUniforms
   u.uDusk.value = l.dusk

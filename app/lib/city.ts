@@ -35,8 +35,6 @@ interface Tile {
 
 export class City {
   readonly group = new Group()
-  /** Called when the tile under the rider is up */
-  onReady?: () => void
   private material = cityMaterial()
   private tiles = new Map<string, Tile>()
   /** Whose language the signs are in */
@@ -67,7 +65,6 @@ export class City {
         if (t.dropped) return
         try {
           await this.build(t)
-          if (away(t) === 0) this.onReady?.()
         } catch (e) {
           console.warn('Buildings failed to load', key, e)
           if (this.tiles.get(key) === t) this.tiles.delete(key) // asked for again on the next update

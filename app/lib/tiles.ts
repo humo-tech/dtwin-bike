@@ -1,4 +1,4 @@
-// OpenFreeMap's vector tiles, read directly (MapLibre keeps its own copy to itself)
+// OpenFreeMap's vector tiles, read directly (the maps of MapLibre keep their own copy to themselves)
 import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 
@@ -7,7 +7,7 @@ export const Z = 14
 export const breathe = () => new Promise<void>((done) => setTimeout(done))
 
 export const N = 2 ** Z
-const KEEP = 40
+const KEEP = 60
 
 /** The tiles these points are in */
 export const tilesRound = (points: [number, number][]): [number, number][] =>
@@ -26,17 +26,17 @@ export const tileJson = () =>
     throw e
   }))
 
-async function load(x: number, y: number) {
-  const res = await fetch((await tileJson()).tiles[0]!.replace('{z}', String(Z)).replace('{x}', String(x)).replace('{y}', String(y)))
+async function load(z: number, x: number, y: number) {
+  const res = await fetch((await tileJson()).tiles[0]!.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)))
   if (!res.ok) throw new Error(`地図タイルを取得できません (${res.status})`)
   return new VectorTile(new PbfReader(new Uint8Array(await res.arrayBuffer())))
 }
 
-export function vectorTile(x: number, y: number): Promise<VectorTile> {
-  const key = `${x}/${y}`
+export function vectorTile(x: number, y: number, z = Z): Promise<VectorTile> {
+  const key = `${z}/${x}/${y}`
   let tile = cache.get(key)
   if (!tile) {
-    tile = load(x, y)
+    tile = load(z, x, y)
     cache.set(key, tile)
     tile.catch(() => {
       cache.delete(key)
