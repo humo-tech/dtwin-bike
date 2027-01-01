@@ -53,9 +53,9 @@ export function bend(top: Vector3, end: Vector3, upper: number, lower: number, p
   return { top, end, joint: top.clone().addScaledVector(way, along).addScaledVector(side, out) }
 }
 
-/** `crank` in radians, the left pedal on top at 0; `effort` from 0 to 1 makes the body work along */
-export function bonesAt(crank: number, effort: number): Bones {
-  const much = 0.6 + 0.7 * effort
+/** `crank` in radians, the left pedal on top at 0; `effort` from 0 to 1 is for the muscles, `sway` for how much the body moves along */
+export function bonesAt(crank: number, effort: number, sway: number): Bones {
+  const much = 0.2 + 1.3 * sway
   const right = crank + Math.PI
   // The hip sinks with the leg that pushes, and goes forward with the one that comes over the top; the ribs answer
   const sink = Math.sin(right - 0.5) * much

@@ -7,7 +7,7 @@ const turns = Array.from({ length: 24 }, (_, i) => (i / 24) * Math.PI * 2)
 describe('bonesAt', () => {
   it('keeps the feet on the pedals and the hands on the bar, with bones of one length', () => {
     for (const a of turns) for (const effort of [0, 1]) {
-      const { legs, arms } = bonesAt(a, effort)
+      const { legs, arms } = bonesAt(a, effort, effort)
       for (const { top, joint, end, pedal } of legs) {
         expect(top.distanceTo(joint)).toBeCloseTo(THIGH, 3)
         expect(joint.distanceTo(end)).toBeCloseTo(SHANK, 3)
@@ -21,13 +21,13 @@ describe('bonesAt', () => {
       }
     }
   })
-  it('sinks the hip of the leg that pushes, more so when working hard', () => {
-    const dip = (effort: number) => { const [l, r] = bonesAt(Math.PI / 2, effort).legs; return r!.top.y - l!.top.y }
-    expect(dip(0)).toBeGreaterThan(0.002)
+  it('sinks the hip of the leg that pushes, more so when riding fast', () => {
+    const dip = (effort: number) => { const [l, r] = bonesAt(Math.PI / 2, 0.5, effort).legs; return r!.top.y - l!.top.y }
+    expect(dip(0)).toBeGreaterThan(0.001)
     expect(dip(1)).toBeGreaterThan(dip(0))
   })
   it('moves the blades against each other', () => {
-    const { blades } = bonesAt(Math.PI / 2, 0.5)
+    const { blades } = bonesAt(Math.PI / 2, 0.5, 0.5)
     expect(blades[0]).toBeLessThan(0)
     expect(blades[1]).toBeCloseTo(-blades[0]!)
   })
@@ -38,7 +38,7 @@ describe('skins', () => {
   it('lie round their bones at every turn of the crank', () => {
     const [leg, arm, trunk] = [limbSkin(LEG), limbSkin(ARM), trunkSkin()]
     for (const a of turns) {
-      const now = bonesAt(a, 1)
+      const now = bonesAt(a, 1, 1)
       for (const [skin, chains] of [[leg, now.legs], [arm, now.arms]] as const) for (const c of chains) {
         const out = new Float32Array(skin.rings * SIDES * 3)
         skin.place({ chain: c, side: c.side, push: 1, calf: 1 }, out)
@@ -54,12 +54,12 @@ describe('skins', () => {
   })
   it('bulge at the calf behind, when it works', () => {
     const leg = limbSkin(LEG)
-    const c = bonesAt(Math.PI, 1).legs[0]!
+    const c = bonesAt(Math.PI, 1, 1).legs[0]!
     const back = (calf: number) => { const out = new Float32Array(leg.rings * SIDES * 3); leg.place({ chain: c, side: -1, calf }, out); return Math.max(...Array.from({ length: out.length / 3 }, (_, i) => at(out, i)).filter((p) => Math.abs(p.y - c.joint.y + 0.12) < 0.02).map((p) => p.z)) }
     expect(back(1)).toBeGreaterThan(back(0) + 0.004)
   })
   it('face outward', () => {
-    const now = bonesAt(1, 1)
+    const now = bonesAt(1, 1, 1)
     const check = (at: Float32Array, rings: number, flip: boolean) => {
       const n = new Float32Array(at.length)
       facing(at, rings, flip, n)

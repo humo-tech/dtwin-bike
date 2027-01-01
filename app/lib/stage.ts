@@ -44,6 +44,8 @@ export interface RiderState {
   wheel: number
   /** How hard the rider works, 0 to 1 */
   effort: number
+  /** How much the body moves along, 0 to 1 */
+  sway: number
 }
 
 /** What's seen where the land and the sky aren't */
@@ -143,7 +145,7 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
       water.follow(s.at, s.altitude, s.camera, now)
       // These live round the rider, and hide themselves when it's calm
       if (s.inside) streaks.group.visible = false
-      if (s.visible) cyclist.pose(s.crank, s.wheel, s.effort)
+      if (s.visible) cyclist.pose(s.crank, s.wheel, s.effort, s.sway)
       // Yaw from -z (north) to the heading; the nose up on a climb; into the bend
       cyclist.root.rotation.set(Math.atan(s.grade / 100), Math.atan2(-s.heading[0], s.heading[1]), s.lean)
       shadows.aim(s.at, s.altitude, s.heading, toSun, s.inside)

@@ -241,11 +241,13 @@ export function buildCyclist() {
   }))
 
   let worked = 0
-  const pose = (crank: number, wheel: number, effort: number) => {
+  let swayed = 0
+  const pose = (crank: number, wheel: number, effort: number, sway: number) => {
     for (const w of wheels) w.rotation.x = -wheel
     crankset.rotation.x = -crank
     worked += (Math.max(0, Math.min(1, effort)) - worked) * 0.04
-    const now = bonesAt(crank, worked)
+    swayed += (Math.max(0, Math.min(1, sway)) - swayed) * 0.04
+    const now = bonesAt(crank, worked, swayed)
     trunk(now)
     now.arms.forEach((chain, i) => arms[i]!({ chain, side: chain.side, push: now.legs[i]!.push }))
     now.legs.forEach((leg, i) => {
