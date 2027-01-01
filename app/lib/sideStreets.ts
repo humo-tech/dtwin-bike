@@ -6,27 +6,17 @@ import { sampleElevation } from './dem'
 import type { LngLat } from './geo'
 import { clip, facesIn, surveyor, type Corner, type Place, type Way } from './junction'
 import { NO_PAINT, PART, Ribbon, type Look, type Vec3 } from './ribbon'
+import { headingAt, nearestRow, onSpine, ridden, riddenNext, type Spine } from './spine'
 
 export const SIDE_REACH = 150
 const STEP = 6
 const BLEND = 14
+const ACROSS = [-1, -0.5, 0, 0.5, 1]
+/** A street lies at least this much over the land */
+const OVER = 0.05
 const BATCH = 1500
 /** Steeper than any street: the ground there isn't the road's, but a hill over the way into a tunnel */
 const CLIFF = 0.35
-
-/** The ridden road, a cross-section every row */
-export interface Spine {
-  at: XY[]
-  heading: XY[]
-  height: number[]
-  half: number[]
-  /** Metres along the course */
-  s: number[]
-  /** Whether a street may be joined to it here (not in a tunnel or up on a bridge) */
-  level: boolean[]
-  /** The rows this stretch answers for: a street belongs to whichever is nearest */
-  own: (row: number) => boolean
-}
 
 /** What's known of the ridden road's own pavement, for it to go on round the corners */
 export interface Kerbs {
@@ -48,34 +38,6 @@ const smooth = (t: number) => {
   return k * k * (3 - 2 * k)
 }
 
-export function nearestRow(spine: Spine, p: XY): { row: number; d: number } {
-  let row = 0
-  let least = Infinity
-  for (let i = 0; i < spine.at.length; i++) {
-    const d = (spine.at[i]![0] - p[0]) ** 2 + (spine.at[i]![1] - p[1]) ** 2
-    if (d < least) {
-      least = d
-      row = i
-    }
-  }
-  return { row, d: Math.sqrt(least) }
-}
-
-/** The ridden road nearest to a place, between its rows too: how far its middle is, and how high it lies there */
-export function onSpine(spine: Spine, p: XY): { row: number; d: number; height: number } {
-  const { row, d } = nearestRow(spine, p)
-  const out = { row, d, height: spine.height[row]! }
-  for (const [i, j] of [[row - 1, row], [row, row + 1]] as const) {
-    const [a, b] = [spine.at[i], spine.at[j]]
-    if (!a || !b) continue
-    const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
-    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)))
-    const off = Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t)
-    if (off < out.d) Object.assign(out, { d: off, height: spine.height[i]! + (spine.height[j]! - spine.height[i]!) * t })
-  }
-  return out
-}
-
 interface Spot {
   s: number
   p: XY
@@ -85,6 +47,23 @@ interface Spot {
 }
 
 const pause = () => new Promise((r) => setTimeout(r))
+
+/** Which points are shown, or so close to one along the street that `far` metres past it are covered */
+export function onward(shown: boolean[], s: number[], far: number): boolean[] {
+  const out = [...shown]
+  const order = s.map((_, i) => i)
+  for (const way of [order, [...order].reverse()]) {
+    let end: number | undefined
+    way.forEach((i) => {
+      if (shown[i]) end = s[i]
+      else if (end !== undefined) {
+        out[i] = true
+        if (Math.abs(s[i]! - end) >= far) end = undefined
+      }
+    })
+  }
+  return out
+}
 
 /** Which points are up a cliff from the street either side of it, or on its face */
 export function overCliff(height: number[], s: number[]): boolean[] {
@@ -103,6 +82,27 @@ export function overCliff(height: number[], s: number[]): boolean[] {
   return out
 }
 
+/** Lifts a street wherever the land would show through. `under`: the land at each point, and then halfway to the next, at five places across */
+export function clearLand(height: number[], tilt: [number, number][], under: number[][]) {
+  // Left edge, middle and right edge of each, which the surface is stretched between
+  const top = height.map((h, i): [number, number, number] => [tilt[i]![0], h, tilt[i]![1]])
+  const lift = top.map((): [number, number, number] => [0, 0, 0])
+  top.forEach((a, i) => {
+    under[i]!.forEach((land, n) => {
+      const next = n > 4 ? Math.min(i + 1, top.length - 1) : i
+      const k = (n % 5) / 2
+      const ends = [Math.floor(k), Math.ceil(k)] as const
+      const need = land + OVER - ends.reduce((sum, e) => sum + a[e]! + top[next]![e]!, 0) / 4
+      for (const e of ends) for (const j of [i, next]) lift[j]![e] = Math.max(lift[j]![e]!, need)
+    })
+  })
+  top.forEach((t, i) => {
+    const up = lift[i]!
+    height[i] = t[1] + up[1]
+    tilt[i] = [t[0] + up[0], t[2] + up[2]]
+  })
+}
+
 export interface SideStreets {
   /** Asphalt by kind, smallest first; the corners come before them all */
   layers: (BufferGeometry | undefined)[]
@@ -112,7 +112,7 @@ export interface SideStreets {
 }
 
 export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spine, kerbs: Kerbs | undefined, lngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<SideStreets | undefined> {
-  const drawn: { line: Line; spots: Spot[]; mouths: Mouth[]; height: number[]; tilt: [number, number][]; low: [number, number][]; ground: number[] }[] = []
+  const drawn: { line: Line; spots: Spot[]; mouths: Mouth[]; height: number[]; tilt: [number, number][]; low: [number, number][]; ground: number[]; under: number[][] }[] = []
   let since = performance.now()
   const breathe = async () => {
     if (performance.now() - since < 5) return
@@ -134,26 +134,26 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
     for (const s of marks) {
       if (spots.length && s - spots.at(-1)!.s < 0.8 && s < end) continue
       const p = atAlong(line, s)
-      const [a, b] = [atAlong(line, Math.max(0, s - 1.5)), atAlong(line, Math.min(end, s + 1.5))]
-      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
-      spots.push({ s, p, h: [(b[0] - a[0]) / l, (b[1] - a[1]) / l], ...nearestRow(spine, p) })
+      spots.push({ s, p, h: headingAt(line, s, 1.5), ...nearestRow(spine, p) })
     }
     if (!spots.some((q) => q.d < SIDE_REACH && spine.own(q.row))) continue
     const mouths = nodes.flatMap((n) => {
       const { s, d } = nearestOn(line, n.at)
       if (d > 2.5) return []
-      const [a, b] = [atAlong(line, Math.max(0, s - 4)), atAlong(line, Math.min(end, s + 4))]
-      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
-      return mouthAt(n, s, [(b[0] - a[0]) / l, (b[1] - a[1]) / l], line.profile.kind) ?? []
+      return mouthAt(n, s, headingAt(line, s, 4), line.profile.kind) ?? []
     })
-    drawn.push({ line, spots, mouths, height: [], tilt: [], low: [], ground: [] })
+    drawn.push({ line, spots, mouths, height: [], tilt: [], low: [], ground: [], under: [] })
     await breathe()
     if (stopped()) return
   }
 
-  // The ground under both edges and the middle
+  // The ground under every point, and halfway to the next
   const wanted = drawn.flatMap(({ line, spots }) =>
-    spots.flatMap(({ p, h }) => [-1, 0, 1].map((k) => lngLat([p[0] + (h[1] * k * line.profile.width) / 2, p[1] - (h[0] * k * line.profile.width) / 2]))),
+    spots.flatMap((a, i) => {
+      const b = spots[i + 1] ?? a
+      const across = (p: XY, h: XY) => ACROSS.map((k) => lngLat([p[0] + (h[1] * k * line.profile.width) / 2, p[1] - (h[0] * k * line.profile.width) / 2]))
+      return [...across(a.p, a.h), ...across([(a.p[0] + b.p[0]) / 2, (a.p[1] + b.p[1]) / 2], [(a.h[0] + b.h[0]) / 2, (a.h[1] + b.h[1]) / 2])]
+    }),
   )
   const ground: number[] = []
   for (let i = 0; i < wanted.length; i += BATCH) {
@@ -164,8 +164,10 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
   let at = 0
   for (const w of drawn) {
     const tops: number[] = []
-    for (let i = 0; i < w.spots.length; i++, at += 3) {
-      const [l, m, r] = [ground[at]!, ground[at + 1]!, ground[at + 2]!]
+    for (let i = 0; i < w.spots.length; i++, at += 10) {
+      const under = ground.slice(at, at + 10)
+      const [l, , m, , r] = under as [number, number, number, number, number]
+      w.under.push(under)
       tops.push(Math.max(l, m, r))
       w.low.push([l, r])
       w.ground.push(m)
@@ -220,13 +222,13 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
       w.tilt.push([edge(-half), edge(half)])
       return w.line.brunnel ? level : toRoad(level, q.p)
     })
+    // Brought down to another, it may have ended up under the land
+    if (!w.line.brunnel) clearLand(w.height, w.tilt, w.under)
   }
 
-  /** Whether a street is the ridden road itself here */
-  const same = (h: XY, half: number, d: number, row: number) =>
-    Math.abs(h[0] * spine.heading[row]![0] + h[1] * spine.heading[row]![1]) > 0.9 && d < spine.half[row]! + half * 0.5
   const ribbons = Array.from({ length: KINDS.length }, () => new Ribbon())
   const bridge: BridgeParts = { posts: [], piers: [] }
+  const ends: Vec3[][] = []
   for (const { line, spots, mouths, height, tilt, low, ground: under } of drawn) {
     const half = line.profile.width / 2
     const kind = KINDS.indexOf(line.profile.kind)
@@ -237,7 +239,7 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
     }
     const free = spots.map(({ p, h, d, row }) => {
       const { free } = freeOf(p, h, half, lines)
-      if (d < 30 && spine.level[row] && !same(h, half, d, row)) {
+      if (d < 30 && spine.level[row] && !ridden(spine, h, half, d, row)) {
         ;[-half, 0, half].forEach((x, k) => {
           const q = nearestRow(spine, [p[0] + h[1] * x, p[1] - h[0] * x])
           free[k] = Math.min(free[k]!, q.d - spine.half[q.row]!)
@@ -245,15 +247,20 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
       }
       return free
     })
-    const look = (i: number): Look => ({ s: spots[i]!.s, half, kind, lit: 0, slope: [0.5, 0.5, 0.5], mouth: mouthFrom(mouths, spots[i]!.s), free: amidst(mouths, spots[i]!.s) ? NO_PAINT : free[i] })
+    const look = (i: number): Look => ({ s: spots[i]!.s, half, kind, lit: 0, slope: [0.5, 0.5, 0.5], mouth: mouthFrom(mouths, spots[i]!.s), free: joining[i] || amidst(mouths, spots[i]!.s) ? NO_PAINT : free[i] })
+    const next = spots.map((q) => !line.brunnel && riddenNext(spine, q.p, q.h, half))
     const cliff = overCliff(height, spots.map((q) => q.s))
-    const show = (i: number) => {
+    const shown = spots.map((_, i) => {
       if (cliff[i]) return false
       const { d, row, h } = spots[i]!
       if (d > SIDE_REACH || !spine.own(row)) return false
       // The ridden road itself
-      return !(same(h, half, d, row) && Math.abs(spine.height[row]! - height[i]!) < 4)
-    }
+      if (next[i]) return false
+      return !(ridden(spine, h, half, d, row) && Math.abs(spine.height[row]! - height[i]!) < 4)
+    })
+    // Where it runs into the ridden road it goes on under that, as far as `junction.ts` takes its end to be asphalt
+    const joining = onward(shown, spots.map((q) => q.s), half).map((on, i) => on && !shown[i] && !cliff[i] && !next[i] && spine.own(spots[i]!.row) && spots[i]!.d <= SIDE_REACH)
+    const show = (i: number) => shown[i]! || joining[i]!
     // To the neighbour's first, so stretches leave no gap between them
     const reach = (i: number) => show(i) || (i > 0 && !cliff[i] && show(i - 1) && !spine.own(spots[i]!.row))
     const last = spots.length - 1
@@ -261,6 +268,17 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
     for (const side of [-1, 1]) {
       const deep = (i: number) => (line.brunnel ? 0.9 : height[i]! - low[i]![side < 0 ? 0 : 1]! + 0.3)
       ribbon.strip(0, last, (i) => ({ a: pos(i, side * half, 0), b: pos(i, side * half, -deep(i)), ua: 0, ub: deep(i), n: [side * spots[i]!.h[1], 0, side * spots[i]!.h[0]] }), look, PART.side, reach)
+    }
+    // A rounded end, which the pavement goes round
+    for (const i of [0, last]) {
+      if (line.brunnel || !show(i) || spots[i]!.d > INTO + 25) continue
+      const { p, h } = spots[i]!
+      const way = i ? 1 : -1
+      ends.push(Array.from({ length: 7 }, (_, k): Vec3 => {
+        const turn = (k / 6) * Math.PI
+        const [x, out] = [Math.cos(turn) * half * way, Math.sin(turn) * half * way]
+        return [p[0] + h[1] * x + h[0] * out, pos(i, x, 0)[1] - 0.02, -(p[1] - h[0] * x + h[1] * out)]
+      }))
     }
     if (line.brunnel === 'bridge') {
       const rows = spots.flatMap((q, i) => (reach(i) ? [{ i, s: q.s, half, heading: q.h, drop: height[i]! - under[i]!, at: (x: number, y: number) => pos(i, x, y) }] : []))
@@ -279,7 +297,7 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
       const half = line.profile.width / 2
       let run: Way | undefined
       spots.forEach((q, i) => {
-        if (q.d > INTO + 25 || same(q.h, half, q.d, q.row)) return void (run = undefined)
+        if (q.d > INTO + 25 || ridden(spine, q.h, half, q.d, q.row) || riddenNext(spine, q.p, q.h, half)) return void (run = undefined)
         if (!run) ways.push((run = { pts: [], along: [], half: [], height: [], walk: [] }))
         const town = !line.brunnel && kerbs.walk[q.row]![0] + kerbs.walk[q.row]![1] > 0
         const walk = !town ? 0 : kerbs.kind(q.row) < 2 ? 1.3 : KINDS.indexOf(line.profile.kind) > 1 ? 2.6 : 1.8
@@ -295,16 +313,25 @@ export async function buildSideStreets(lines: Line[], nodes: Node[], spine: Spin
   }
   const corners = ribbons[0]!
   // Out of its reach, the corners are just cut off, under everything
-  nodes.forEach((n, k) => {
+  const rings = nodes.flatMap((n, k) => {
     const { row, d } = nearestRow(spine, n.at)
-    if (d > SIDE_REACH || (d < 12 && kerbs?.corner[row]) || !spine.own(row) || !Number.isFinite(levels[k]) || n.arms.some((a) => a.kind === 'path')) return
+    if (d > SIDE_REACH || (d < 12 && kerbs?.corner[row]) || !spine.own(row) || !Number.isFinite(levels[k]) || n.arms.some((a) => a.kind === 'path')) return []
     const out = Math.max(...n.arms.map((a) => a.half)) + 2
-    const ring = hull(n.arms.flatMap(({ dir, half }) => [-1, 1].map((x): XY => [n.at[0] + dir[0] * out + dir[1] * half * x, n.at[1] + dir[1] * out - dir[0] * half * x])))
-    const y = (p: XY) => {
-      return toRoad(levels[k]!, p) - 0.03
-    }
-    corners.asphalt(ring.map((p): Vec3 => [p[0], y(p), -p[1]]))
+    return hull(n.arms.flatMap(({ dir, half }) => [-1, 1].map((x): XY => [n.at[0] + dir[0] * out + dir[1] * half * x, n.at[1] + dir[1] * out - dir[0] * half * x]))).map((p) => ({ k, p, y: toRoad(levels[k]!, p) - 0.03 }))
   })
+  const lands: number[] = []
+  for (let i = 0; i < rings.length; i += BATCH) {
+    lands.push(...(await sampleElevation(rings.slice(i, i + BATCH).map(({ p }) => lngLat(p)), 0)))
+    await breathe()
+    if (stopped()) return
+  }
+  const byNode = new Map<number, Vec3[]>()
+  rings.forEach(({ k, p, y }, i) => {
+    const ring = byNode.get(k) ?? []
+    byNode.set(k, ring)
+    ring.push([p[0], Math.max(y, Math.min(lands[i]! + OVER, y + 1)), -p[1]])
+  })
+  for (const ring of [...byNode.values(), ...ends]) corners.asphalt(ring)
   return { layers: ribbons.map((r) => r.geometry()), rounded: rounded.geometry(), bridge }
 }
 
@@ -388,18 +415,20 @@ async function pave(ribbon: Ribbon, ways: Way[], spine: Spine, { corner, kind, s
   const up: Vec3 = [0, 1, 0]
   for (const c of fills) {
     ribbon.asphalt(c.map(({ p, place }): Vec3 => {
-      const over = ground[at++]! + 0.15 - place.height
-      return [p[0], place.height - 0.02 + Math.max(0, Math.min(0.5, over)) * smooth(place.raw / 0.12), -p[1]]
+      const land = ground[at++]!
+      const over = land + 0.15 - place.height
+      return [p[0], Math.max(place.height - 0.02 + Math.max(0, Math.min(0.5, over)) * smooth(place.raw / 0.12), Math.min(land + OVER, place.height + 1)), -p[1]]
     }))
   }
   await breathe()
   for (const { c, raised, near, s } of slabs) {
     const kerb = raised ? 0.15 : 0.005
     const tops = c.map(({ place, in: inside }) => {
-      const over = ground[at++]! + 0.2 - place.height - kerb
+      const land = ground[at++]!
+      const over = land + 0.2 - place.height - kerb
       // Level where it goes on from the ridden road's own
       const away = smooth(inside[2]! / 5)
-      return place.height + kerb + Math.max(0, Math.min(0.9, over)) * smooth((place.d + 0.25) / 0.4) * away
+      return Math.max(place.height + kerb + Math.max(0, Math.min(0.9, over)) * smooth((place.d + 0.25) / 0.4) * away, Math.min(land + OVER, place.height + kerb + 0.9))
     })
     const look = (q: Corner): Look => ({ s: s(q), half: q.place.walk, kind: raised ? 2 : 1, lit: near.way.ours ? 1 : 0, slope: [0.5, 0.5, 0.5], mouth: [NO_MOUTH, 1, 0, 0] })
     ribbon.face(c.map((q, i) => ribbon.vertex([q.p[0], tops[i]!, -q.p[1]], up, q.place.d, look(q), PART.pavement)))

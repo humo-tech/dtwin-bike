@@ -5,7 +5,7 @@ import { DECK, buildBridge, runsOf, type BridgeParts } from './bridge'
 import type { Foliage, Grove } from './foliage'
 import { onLight } from './light'
 import { gradeColor, tunnelAt, valueAt, type Course } from './course'
-import { KINDS, amidst, findNodes, freeOf, makeLine, mouthAt, mouthFrom, nearestOn, type Line, type Node } from './crossroads'
+import { KINDS, amidst, findNodes, freeOf, makeLine, mouthAt, mouthFrom, type Line, type Node } from './crossroads'
 import { sampleElevation } from './dem'
 import { offset, type LngLat } from './geo'
 import { EASE, ROW, pathAt, pathHeading, roadHeights, type Profile } from './roadPath'
@@ -13,9 +13,11 @@ import { NO_PAINT, PART, Ribbon, type Look, type Vec3 } from './ribbon'
 import type { Region } from './region'
 import { Roadside, type VergeRow } from './roadside'
 import { LAMP_GAP, paved, roadMaterial } from './roadShader'
-import { SIDE_REACH, buildSideStreets, instanced, nearestRow, sideGroup, type Kerbs, type Spine } from './sideStreets'
+import { SIDE_REACH, buildSideStreets, instanced, sideGroup, type Kerbs } from './sideStreets'
+import { nearestRow, type Spine } from './spine'
 import { breathe } from './tiles'
 import { linesAround, localTo, segmentsOf, streetAt } from './streets'
+import { carriageways, type Carriageway } from './carriageway'
 import { buildTunnel, tunnelMaterials } from './tunnel'
 
 const ROWS = 200 // in a stretch: 400 m
@@ -33,7 +35,7 @@ interface Stretch {
   dropped?: boolean
   groves?: Grove[]
   /** Streets round it, in metres from the anchor */
-  lines?: Line[]
+  surface?: Carriageway
 }
 
 export class Road {
@@ -203,13 +205,15 @@ export class Road {
     })
     const mouth = rows.map((r) => mouthFrom(mouths, r.s))
     const passes = this.elsewhere(rows[0]!.s, rows.at(-1)!.s, rows.map((r) => r.p), Math.max(...widths), local)
+    spine.next = this.elsewhere(rows[0]!.s, rows.at(-1)!.s, rows.map((r) => r.p), Math.max(...widths), local, SIDE_REACH, ROWS * ROW)
     const others = [...lines, ...passes]
     const met = rows.map((_, i) => (spine.level[i] ? freeOf(spine.at[i]!, spine.heading[i]!, spine.half[i]!, others, 2.6) : undefined))
     const open = (i: number, side: number) => !!met[i] && met[i]!.free[side < 0 ? 0 : 2] < 0.4
     // Wherever another street comes in, and some way either side
     const corner = rows.map((_, i) => spine.level[i]! && met.slice(Math.max(0, i - 5), i + 6).some((m) => m?.met))
 
-    await breathe()
+    // Motorways aren't laid, but they're painted on the ground
+    const surface = await carriageways(spine, ways.filter((w) => w.cls !== 'path'), passes, breathe)
     if (st.dropped) return
     const color = new Color()
     const last = rows.length - 1 - PAD
@@ -270,7 +274,7 @@ export class Road {
       if (row % (LAMP_GAP / ROW) !== LAMP_GAP / ROW / 2 || !lit[i]) continue
       const out = -widths[i]! / 2 - (bridge[i] ? 0.15 : 0.35)
       const foot = local(right(i, out))
-      if (!passes.some((l) => nearestOn(l, foot).d < l.profile.width / 2 - 0.1) && (met[i]?.free[0] ?? 9) > 0.6) lamps.push(stand(i, out))
+      if (bridge[i] || (surface(foot).d > 0.15 && (met[i]?.free[0] ?? 9) > 0.6)) lamps.push(stand(i, out))
     }
     for (const [geometry, material, at] of region.lamp === 'lantern' ? [[this.post, this.black, lamps], [this.lantern, this.bulb, lamps]] as const : [[this.pole, this.dark, lamps], [this.head, this.bulb, lamps]] as const) {
       if (!at.length) continue
@@ -301,13 +305,13 @@ export class Road {
     st.heights = heights.slice(PAD, last + 1)
     st.widths = widths.slice(PAD, last + 1)
     st.group = group
-    st.lines = lines
+    st.surface = surface
     this.group.add(group)
     const verge = rows.map((r, i): VergeRow => ({
       row: from + i, at: spine.at[i]!, heading: r.h, half: spine.half[i]!, kind: KINDS.indexOf(profiles[i]!.kind), height: heights[i]!,
       off: inside[i]! || bridge[i]!, open: [open(i, -1), open(i, 1)], gap: mouth[i]![0],
     }))
-    const furnish = () => this.roadside.build(verge, PAD, last, lines, passes, corner, region, look, this.sideMaterials[0]!, local, ([e, n]) => offset(anchor, e, n), () => !!st.dropped)
+    const furnish = () => this.roadside.build(verge, PAD, last, lines, passes, surface, corner, region, look, this.sideMaterials[0]!, local, ([e, n]) => offset(anchor, e, n), () => !!st.dropped)
     this.sideQueue = this.sideQueue.then(async () => {
       const verge = await furnish()
       this.beside(st, verge?.group)
@@ -326,16 +330,18 @@ export class Road {
     }).catch((e) => console.warn('Roadside failed to load', e))
   }
 
-  /** The course where it comes by again, outside from..to: the end of a loop at its start, or a second pass */
-  private elsewhere(from: number, to: number, near: LngLat[], width: number, local: (p: LngLat) => [number, number]): Line[] {
-    const { points, step } = this.course
+  /** The course where it comes by again, outside from..to but no more than `most` along it: the end of a loop at its start, or a second pass */
+  private elsewhere(from: number, to: number, near: LngLat[], width: number, local: (p: LngLat) => [number, number], reach = 50, most = Infinity): Line[] {
+    const { points, step, length } = this.course
     const at = near.map(local)
-    const box = [0, 1].map((k) => [Math.min(...at.map((p) => p[k]!)) - 50, Math.max(...at.map((p) => p[k]!)) + 50] as const)
+    const box = [0, 1].map((k) => [Math.min(...at.map((p) => p[k]!)) - reach, Math.max(...at.map((p) => p[k]!)) + reach] as const)
     const runs: [number, number][][] = []
     let open = false
     points.forEach((p, i) => {
       const [e, n] = local(p)
-      const on = (i * step < from || i * step > to) && e > box[0]![0] && e < box[0]![1] && n > box[1]![0] && n < box[1]![1]
+      const s = i * step
+      const off = Math.min(...[0, ...(this.loop ? [-length, length] : [])].map((turn) => Math.max(from - s - turn, s + turn - to)))
+      const on = (s < from || s > to) && off < most && e > box[0]![0] && e < box[0]![1] && n > box[1]![0] && n < box[1]![1]
       if (on && !open) runs.push([])
       if (on) runs.at(-1)!.push([e, n])
       open = on
@@ -369,13 +375,9 @@ export class Road {
     }
   }
 
-  /** Whether one of the streets round about runs here, so nothing is planted on it */
-  covers(p: LngLat): boolean {
-    for (const { lines, anchor } of this.stretches.values()) {
-      if (!lines) continue
-      const at = localTo(anchor!)(p)
-      if (lines.some((l) => at[0] > l.bounds[0] - 7 && at[1] > l.bounds[1] - 7 && at[0] < l.bounds[2] + 7 && at[1] < l.bounds[3] + 7 && nearestOn(l, at).d < l.profile.width / 2 + 1.5)) return true
-    }
+  /** Whether a road runs here or within `room` metres, so nothing is planted on it */
+  covers(p: LngLat, room = 1.5): boolean {
+    for (const { surface, anchor } of this.stretches.values()) if (surface && surface(localTo(anchor!)(p)).d < room) return true
     return false
   }
 

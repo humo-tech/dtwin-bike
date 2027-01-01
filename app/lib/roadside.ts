@@ -11,6 +11,7 @@ import type { LngLat } from './geo'
 import { kerbs, pavementRoom } from './pavement'
 import { PART, Ribbon, type Look, type Vec3 } from './ribbon'
 import { instanced } from './sideStreets'
+import type { Carriageway } from './carriageway'
 import { N, breathe, tilesRound, vectorTile } from './tiles'
 import type { Region } from './region'
 import { patchAt, pick, type Plant } from './verge'
@@ -275,8 +276,8 @@ export class Roadside {
     this.material.glint.emissiveIntensity = 1.8 - 1.4 * l.day
   })
 
-  /** `corner`: the rows where another street comes in. `from`..`to` is this stretch's own part of `rows`; `elsewhere` is the rest of the course near by; `look` colours its ribbon */
-  async build(rows: VergeRow[], from: number, to: number, lines: Line[], elsewhere: Line[], corner: boolean[], region: Region, look: (i: number) => Look, road: Material, toLocal: (p: LngLat) => XY, toLngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<{ group: Group; groves: Grove[]; walk: number[][]; town: boolean[] } | undefined> {
+  /** `corner`: the rows where another street comes in. `from`..`to` is this stretch's own part of `rows`; `elsewhere` is the rest of the course near by; `surface` tells what's road; `look` colours its ribbon */
+  async build(rows: VergeRow[], from: number, to: number, lines: Line[], elsewhere: Line[], surface: Carriageway, corner: boolean[], region: Region, look: (i: number) => Look, road: Material, toLocal: (p: LngLat) => XY, toLngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<{ group: Group; groves: Grove[]; walk: number[][]; town: boolean[] } | undefined> {
     const edges = await walls(rows, toLocal, toLngLat)
     if (stopped()) return
     const outward = (i: number, side: Side): XY => [rows[i]!.heading[1] * side, -rows[i]!.heading[0] * side]
@@ -410,8 +411,8 @@ export class Roadside {
           }
         }
         // Between the two halves of a divided road
-        if (taken[k]![i] && !r.open[k] && r.gap > 6 && !onStreet(spot(i, side, 0.9), 0.5, r.at) && r.row % 14 > 1) for (const d of [0, 1]) bush(i, side, 0.9, -0.05, seed * 3 + d)
-        if (!town[i] && r.row % 10 === 0 && free(i, k)) stands.post.push({ m: upright(place(i, side, 0.2, 0), 0, 1) })
+        if (taken[k]![i] && !r.open[k] && r.gap > 6 && surface(spot(i, side, 0.9)).d > 0.5 && r.row % 14 > 1) for (const d of [0, 1]) bush(i, side, 0.9, -0.05, seed * 3 + d)
+        if (!town[i] && r.row % 10 === 0 && free(i, k) && surface(spot(i, side, 0.2)).d > 0.1) stands.post.push({ m: upright(place(i, side, 0.2, 0), 0, 1) })
         if (!r.open[k]) {
           const patch = patchAt(r.row, k)
           for (let q = 0; q < 13; q++) {
@@ -436,7 +437,10 @@ export class Roadside {
     tufts.forEach(({ i, side, p, seed, plant }, t) => {
       const y = lie[t]!
       const tall = plant === 'tree' || plant === 'bamboo'
-      if (y < rows[i]!.height - (tall ? 6 : 2.5) || onStreet(p, corner[i] && town[i] ? (rows[i]!.kind > 1 ? 3 : 1.6) : tall ? 1.8 : 0.3)) return
+      if (y < rows[i]!.height - (tall ? 6 : 2.5)) return
+      const { d, other } = surface(p)
+      // Off the pavement too, which goes on into the other streets
+      if (d < (town[i] && (corner[i] || other) ? (rows[i]!.kind > 1 || other ? 3 : 1.6) : tall ? 1.8 : 0.3)) return
       const turn = chance(seed, 32) * 6.3
       const at: Vec3 = [p[0], y - 0.05, -p[1]]
       const tint = 0.75 + chance(seed, 33) * 0.6
@@ -476,7 +480,7 @@ export class Roadside {
     })
 
     // Poles down the right, and the wires from each to the next, whichever stretch that's in
-    const carries = (i: number) => region.poles && rows[i]!.row % POLE_ROWS === 0 && town[i] && rows[i]!.kind < 3 && !rows[i]!.off && !rows[i]!.open[1] && walk[1]![i]! > 0 && !(corner[i] && onStreet(spot(i, 1, walk[1]![i]! - 0.25), 0.4, rows[i]!.at))
+    const carries = (i: number) => region.poles && rows[i]!.row % POLE_ROWS === 0 && town[i] && rows[i]!.kind < 3 && !rows[i]!.off && !rows[i]!.open[1] && walk[1]![i]! > 0 && surface(spot(i, 1, walk[1]![i]! - 0.25)).d > 0.2
     const foot = (i: number) => (rows[i]!.kind > 1 ? walk[1]![i]! - 0.25 : 0.3)
     const wires: number[] = []
     const strung = rows.map((_, i) => i).filter(carries)

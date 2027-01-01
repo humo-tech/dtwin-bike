@@ -210,7 +210,7 @@ export class CornerSigns {
     // With a street in the way, on to its far corner
     let out = width / 2 + CLEAR
     const most = post.metres ? out + 2 : out + 16
-    while (out <= most && road.covers(spot(out))) out += 0.5
+    while (out <= most && road.covers(spot(out), 0.3)) out += 0.5
     if (out > most) return
     // Between the street and a house front there may be less room than one would like
     const back = [0, 0.7, 1.3].find((b) => !city.covers(spot(out - b)))
