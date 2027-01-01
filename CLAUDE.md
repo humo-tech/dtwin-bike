@@ -12,6 +12,7 @@ pnpm build && pnpm start                                       # production; bin
 pnpm test                                                      # vitest, once
 pnpm exec vitest run tests/road.test.ts -t "rounds the corner" # one file / one test
 pnpm typecheck
+pnpm build:pages                                               # static, for GitHub Pages
 ```
 
 There is no linter. The tests don't render anything, so check visual changes in a browser. Without a trainer, the ride page has a demo mode (↑ / ↓ for power, `c` for the camera).
@@ -58,6 +59,10 @@ MapLibre keeps its camera above the terrain and has no public way to turn that o
 ### Coach (`coach.ts`, `landmarks.ts`, `voice.ts`)
 
 `Coach.tick()` (pure, testable) runs once a second on the ride page and decides when to speak and about what; `landmarks.ts` finds named places near the course in the vector tiles. `voice.ts` queues the cues, drops the ones that are out of date, and plays what `server/api/voice/coach.post.ts` returns: a line written and spoken by Gemini, or spoken by Google Cloud Text-to-Speech when Gemini is busy or over its limit (per model, three a minute and ten a day on the free tier, which testing with the real key uses up). Without both `NUXT_GEMINI_API_KEY` and `NUXT_GOOGLE_TTS_API_KEY` the feature stays hidden. Send neither coordinates nor route names.
+
+### GitHub Pages
+
+`pnpm build:pages` makes a static copy with no `server/`; `public.hasServer` is false there, and hides what needs it. It is served under `/<repo>/`, so build URLs from `NUXT_APP_BASE_URL`, never from `/`.
 
 ### Keys
 

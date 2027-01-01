@@ -17,6 +17,7 @@ import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 import { lightAt } from '~/lib/sun'
 import { Voice } from '~/lib/voice'
 
+const { hasServer } = useRuntimeConfig().public
 const SETTINGS_KEY = 'dtwin-bike:settings'
 const AUTOSAVE_MS = 15_000
 const STALE_MS = 3000
@@ -434,7 +435,7 @@ onMounted(async () => {
     air()
     start(c)
   })
-  canSpeak.value = await $fetch('/api/voice/status').then((r) => r.configured, () => false)
+  if (hasServer) canSpeak.value = await $fetch('/api/voice/status').then((r) => r.configured, () => false)
   window.addEventListener('keydown', onKey)
   document.addEventListener('visibilitychange', onVisible)
 })

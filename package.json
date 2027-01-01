@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "nuxt dev",
     "build": "nuxt build",
+    "build:pages": "NITRO_PRESET=github_pages nuxt build",
     "start": "HOST=127.0.0.1 node --env-file-if-exists=.env .output/server/index.mjs",
     "test": "vitest run",
     "typecheck": "nuxt typecheck",

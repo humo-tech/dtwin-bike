@@ -17,6 +17,12 @@ pnpm test && pnpm typecheck
 
 ルートと走行記録はブラウザの IndexedDB に保存される（サイトデータを消すと消える）。
 
+## GitHub Pages で公開する
+
+`main` に push すると、テストのあと `.github/workflows/pages.yml` が公開する。最初に一度だけ、リポジトリの Settings → Pages → Source を「GitHub Actions」にする。
+
+Pages はファイルを配るだけなので、サーバーの要る Garmin 連携と AI コーチの声がけは出ない（API キーも要らず、公開物にも入らない）。それ以外は同じで、ルートと走行記録は見る人それぞれのブラウザに保存される。手元で作るには `pnpm build:pages`（`.output/public` にできる）。
+
 ## データ
 
 | 用途 | 提供元 |

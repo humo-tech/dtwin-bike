@@ -10,6 +10,7 @@ import { findRoute } from '~/lib/routing'
 import { shelf } from '~/lib/shelf'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 
+const { hasServer } = useRuntimeConfig().public
 const VIEW_KEY = 'dtwin-bike:view'
 
 const el = ref<HTMLDivElement>()
@@ -265,7 +266,7 @@ onMounted(async () => {
   map.once('style.load', () => showCourse(map!, course.value))
   await routeList.load()
   await rideList.load()
-  garmin.configured = await $fetch('/api/garmin/status').then((r) => r.configured, () => false)
+  if (hasServer) garmin.configured = await $fetch('/api/garmin/status').then((r) => r.configured, () => false)
 })
 
 onBeforeUnmount(() => {
@@ -291,7 +292,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="row">
         <label class="button">GPX / FIT を読む<input type="file" accept=".gpx,.fit,.zip" hidden @change="importFile" /></label>
-        <button :aria-expanded="garmin.open" @click="openGarmin">Garmin から</button>
+        <button v-if="hasServer" :aria-expanded="garmin.open" @click="openGarmin">Garmin から</button>
       </div>
 
       <section v-if="garmin.open" class="box">
