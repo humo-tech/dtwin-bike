@@ -91,20 +91,28 @@ const clock = computed(() => {
   return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map((v) => String(v).padStart(2, '0')).join(':')
 })
 
-async function pair(connect: () => Promise<void>) {
+type Gear = 'trainer' | 'meter' | 'heart'
+/** What is being connected now, and which try it is */
+const pairing = reactive({ what: undefined as Gear | undefined, attempt: 0 })
+const waiting = (what: Gear) => pairing.what === what && (pairing.attempt ? `接続中…（${pairing.attempt + 1} 回目）` : '接続中…')
+
+async function pair(what: Gear, gear: { onTry?: (attempt: number) => void }, connect: () => Promise<void>) {
   error.value = ''
+  gear.onTry = (attempt) => Object.assign(pairing, { what, attempt })
   try {
     await connect()
   } catch (e) {
     // Closing the chooser isn't an error worth showing
     if ((e as Error).name !== 'NotFoundError') error.value = `接続できません: ${(e as Error).message}`
+  } finally {
+    pairing.what = undefined
   }
 }
 
 function toggleTrainer() {
   if (trainer) return trainer.disconnect()
-  void pair(async () => {
-    const t = new Trainer()
+  const t = new Trainer()
+  void pair('trainer', t, async () => {
     t.onData = (d) => {
       reading = { ...reading, ...d }
       readingAt = performance.now()
@@ -118,12 +126,7 @@ function toggleTrainer() {
       running.value = false
       error.value = 'トレーナーの接続が切れたので一時停止しました'
     }
-    try {
-      await t.connect()
-    } catch (e) {
-      t.disconnect()
-      throw e
-    }
+    await t.connect()
     trainer = t
     trainerName.value = t.name
     controllable.value = t.controllable
@@ -132,8 +135,8 @@ function toggleTrainer() {
 
 function toggleMeter() {
   if (meter) return meter.disconnect()
-  void pair(async () => {
-    const m = new PowerMeter()
+  const m = new PowerMeter()
+  void pair('meter', m, async () => {
     m.onData = (d) => {
       if (meter === m) pedals = { ...d, at: performance.now() }
     }
@@ -146,12 +149,7 @@ function toggleMeter() {
       running.value = false
       error.value = 'パワーメーターの接続が切れたので一時停止しました'
     }
-    try {
-      await m.connect()
-    } catch (e) {
-      m.disconnect()
-      throw e
-    }
+    await m.connect()
     meter = m
     meterName.value = m.name
   })
@@ -159,10 +157,11 @@ function toggleMeter() {
 
 function toggleHeart() {
   if (monitor) return monitor.disconnect()
-  void pair(async () => {
-    const m = new HeartRateMonitor()
+  const m = new HeartRateMonitor()
+  void pair('heart', m, async () => {
     m.onData = (bpm) => (heart = { bpm, at: performance.now() })
     m.onDisconnect = () => {
+      if (monitor !== m) return
       monitor = undefined
       heart = undefined
       hrName.value = ''
@@ -539,9 +538,9 @@ onBeforeUnmount(() => {
         <!-- Back on a pause, which is also what a lost trainer brings about -->
         <section v-if="!running" class="panel" aria-labelledby="before">
           <h2 id="before">走る前の準備</h2>
-          <button :disabled="!bluetooth" @click="toggleTrainer">{{ trainerName ? `✓ ${trainerName}` : 'トレーナー接続' }}</button>
-          <button :disabled="!bluetooth" @click="toggleMeter">{{ meterName ? `✓ ${meterName}` : 'パワーメーター接続' }}</button>
-          <button :disabled="!bluetooth" @click="toggleHeart">{{ hrName ? `✓ ${hrName}` : '心拍計接続' }}</button>
+          <button :disabled="!bluetooth || !!pairing.what" @click="toggleTrainer">{{ waiting('trainer') || (trainerName ? `✓ ${trainerName}` : 'トレーナー接続') }}</button>
+          <button :disabled="!bluetooth || !!pairing.what" @click="toggleMeter">{{ waiting('meter') || (meterName ? `✓ ${meterName}` : 'パワーメーター接続') }}</button>
+          <button :disabled="!bluetooth || !!pairing.what" @click="toggleHeart">{{ waiting('heart') || (hrName ? `✓ ${hrName}` : '心拍計接続') }}</button>
           <p v-if="!bluetooth" class="muted">Bluetooth 接続には Chrome / Edge が必要です</p>
           <div class="row">
             <label>体重 <input v-model.number="settings.rider" type="number" min="30" max="200" /> kg</label>

@@ -1,6 +1,7 @@
 // Over Web Bluetooth (Chrome): a smart trainer (the Fitness Machine Service: power, cadence and
 // speed, and the slope it should ride), a power meter (the Cycling Power Service), and a heart
 // rate monitor.
+import { reach, type Characteristic, type Device } from './gatt'
 
 const FTMS = 0x1826
 const INDOOR_BIKE_DATA = 0x2ad2
@@ -8,23 +9,6 @@ const CONTROL_POINT = 0x2ad9
 const CYCLING_POWER = 0x1818
 const CYCLING_POWER_MEASUREMENT = 0x2a63
 
-// Just the slice of the Web Bluetooth API used here (lib.dom doesn't type it)
-interface Characteristic extends EventTarget {
-  value?: DataView
-  startNotifications(): Promise<Characteristic>
-  writeValueWithResponse(value: BufferSource): Promise<void>
-}
-interface Service {
-  getCharacteristic(uuid: number): Promise<Characteristic>
-}
-interface Device extends EventTarget {
-  name?: string
-  gatt?: {
-    connected: boolean
-    connect(): Promise<{ getPrimaryService(uuid: number): Promise<Service> }>
-    disconnect(): void
-  }
-}
 interface Bluetooth {
   requestDevice(options: { filters: { services: number[] }[]; optionalServices?: number[] }): Promise<Device>
 }
@@ -90,6 +74,8 @@ export class Trainer {
   controllable = false
   onData?: (data: TrainerData) => void
   onDisconnect?: () => void
+  /** Each time it tries to get through, from 0 */
+  onTry?: (attempt: number) => void
 
   private device?: Device
   private control?: Characteristic
@@ -104,21 +90,27 @@ export class Trainer {
     })
     this.device = device
     this.name = device.name ?? 'Trainer'
+    await reach(device, async (server, at) => {
+      at('機能の確認')
+      const ftms = await server.getPrimaryService(FTMS)
+      const data = await ftms.getCharacteristic(INDOOR_BIKE_DATA)
+      const control = await ftms.getCharacteristic(CONTROL_POINT).catch((e: Error) => {
+        // Some only report; any other failure is worth another try
+        if (e.name !== 'NotFoundError') throw e
+      })
+      at('測定値の受信')
+      data.oncharacteristicvaluechanged = () => this.onData?.(parseIndoorBikeData(data.value!))
+      await data.startNotifications()
+      if (!control) return
+      at('負荷の操作')
+      // The control point answers by indication; it has to be on before anything is written
+      await control.startNotifications()
+      await control.writeValueWithResponse(new Uint8Array([0x00])) // Request Control
+      await control.writeValueWithResponse(new Uint8Array([0x07])) // Start or Resume
+      this.control = control
+      this.controllable = true
+    }, this.onTry)
     device.addEventListener('gattserverdisconnected', () => this.onDisconnect?.())
-    const server = await device.gatt!.connect()
-
-    const ftms = await server.getPrimaryService(FTMS)
-    const data = await ftms.getCharacteristic(INDOOR_BIKE_DATA)
-    data.addEventListener('characteristicvaluechanged', () => this.onData?.(parseIndoorBikeData(data.value!)))
-    await data.startNotifications()
-    const control = await ftms.getCharacteristic(CONTROL_POINT).catch(() => undefined)
-    if (!control) return
-    // The control point answers by indication; it has to be on before anything is written
-    await control.startNotifications()
-    await control.writeValueWithResponse(new Uint8Array([0x00])) // Request Control
-    await control.writeValueWithResponse(new Uint8Array([0x07])) // Start or Resume
-    this.control = control
-    this.controllable = true
   }
 
   /**
@@ -170,6 +162,8 @@ export class PowerMeter {
   name = ''
   onData?: (data: { power: number; cadence?: number }) => void
   onDisconnect?: () => void
+  /** Each time it tries to get through, from 0 */
+  onTry?: (attempt: number) => void
   private device?: Device
   private crank?: CrankTurns
   private turnedAt = 0
@@ -180,11 +174,14 @@ export class PowerMeter {
     const device = await bluetooth.requestDevice({ filters: [{ services: [CYCLING_POWER] }] })
     this.device = device
     this.name = device.name ?? 'Power meter'
+    await reach(device, async (server, at) => {
+      at('機能の確認')
+      const measurement = await (await server.getPrimaryService(CYCLING_POWER)).getCharacteristic(CYCLING_POWER_MEASUREMENT)
+      at('測定値の受信')
+      measurement.oncharacteristicvaluechanged = () => this.read(measurement.value!, performance.now())
+      await measurement.startNotifications()
+    }, this.onTry)
     device.addEventListener('gattserverdisconnected', () => this.onDisconnect?.())
-    const server = await device.gatt!.connect()
-    const measurement = await (await server.getPrimaryService(CYCLING_POWER)).getCharacteristic(CYCLING_POWER_MEASUREMENT)
-    measurement.addEventListener('characteristicvaluechanged', () => this.read(measurement.value!, performance.now()))
-    await measurement.startNotifications()
   }
 
   private read(view: DataView, now: number) {
@@ -211,6 +208,8 @@ export class HeartRateMonitor {
   name = ''
   onData?: (bpm: number) => void
   onDisconnect?: () => void
+  /** Each time it tries to get through, from 0 */
+  onTry?: (attempt: number) => void
   private device?: Device
 
   async connect() {
@@ -218,14 +217,17 @@ export class HeartRateMonitor {
     const device = await bluetooth.requestDevice({ filters: [{ services: [0x180d] }] })
     this.device = device
     this.name = device.name ?? 'Heart rate'
+    await reach(device, async (server, at) => {
+      at('機能の確認')
+      const measurement = await (await server.getPrimaryService(0x180d)).getCharacteristic(0x2a37)
+      at('測定値の受信')
+      measurement.oncharacteristicvaluechanged = () => {
+        const v = measurement.value!
+        this.onData?.(v.getUint8(0) & 1 ? v.getUint16(1, true) : v.getUint8(1))
+      }
+      await measurement.startNotifications()
+    }, this.onTry)
     device.addEventListener('gattserverdisconnected', () => this.onDisconnect?.())
-    const server = await device.gatt!.connect()
-    const measurement = await (await server.getPrimaryService(0x180d)).getCharacteristic(0x2a37)
-    measurement.addEventListener('characteristicvaluechanged', () => {
-      const v = measurement.value!
-      this.onData?.(v.getUint8(0) & 1 ? v.getUint16(1, true) : v.getUint8(1))
-    })
-    await measurement.startNotifications()
   }
 
   disconnect() {
