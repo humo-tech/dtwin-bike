@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Where you are: the streets round the rider, the way they're heading up; click for the whole course
 import { pointAt, type Course } from '~/lib/course'
-import { courseBounds, createMap, maplibregl, showCourse } from '~/lib/map'
+import { courseBounds, createMap, EDGE, maplibregl, showCourse } from '~/lib/map'
 import { pathHeading } from '~/lib/roadPath'
 
 const props = defineProps<{ course: Course; at: number }>()
@@ -44,7 +44,7 @@ onMounted(() => {
     showCourse(map!, props.course)
     // Too small for slopes and edges: one bright line
     map!.setPaintProperty('course-edge', 'line-color', '#0b0e20')
-    map!.setPaintProperty('course-line', 'line-color', '#35f0d8')
+    map!.setPaintProperty('course-line', 'line-color', EDGE)
   })
 })
 onBeforeUnmount(() => {

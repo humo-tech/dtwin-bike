@@ -200,8 +200,8 @@ export function createMap(container: HTMLElement, options: Partial<maplibregl.Ma
   })
 }
 
-/** Of the course's edges: the waypoints' */
-const EDGE = '#35f0d8'
+/** Of the course's edges: yellow, which neither the map nor the slopes have */
+export const EDGE = '#f7f032'
 
 /** Draws the course, coloured by slope, between bright edges; undefined clears it */
 export function showCourse(map: maplibregl.Map, course: Course | undefined) {
