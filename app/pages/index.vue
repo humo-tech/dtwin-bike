@@ -4,9 +4,10 @@ import { buildCourse } from '~/lib/buildCourse'
 import { pointAt, type Course } from '~/lib/course'
 import { encodeRide, readFitTrack } from '~/lib/fit'
 import type { LngLat } from '~/lib/geo'
-import { download, readGpx, writeGpx } from '~/lib/gpx'
+import { download, readGpx, readKml, writeGpx } from '~/lib/gpx'
 import { courseBounds, createMap, maplibregl, showCourse, showSearch } from '~/lib/map'
 import { laidOnRoads } from '~/lib/matching'
+import { isOutline, missed, MOST, readPoints, thinned, withoutSpurs } from '~/lib/outline'
 import { findRoute } from '~/lib/routing'
 import { shelf } from '~/lib/shelf'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
@@ -29,6 +30,9 @@ const routeList = shelf<SavedRoute>(routes)
 const rideList = shelf<SavedRide>(rides)
 const { items: savedRoutes, gone: goneRoutes } = routeList
 const { items: savedRides, gone: goneRides } = rideList
+const outline = reactive({ open: false, text: '' })
+/** The waypoints came from elsewhere and are only roughly where they should be */
+let rough = false
 const garmin = reactive({ configured: false, open: false, list: [] as { id: number; name: string; date: string; metres?: number }[] })
 
 let map: maplibregl.Map | undefined
@@ -82,11 +86,12 @@ async function run(label: string, job: (signal: AbortSignal) => Promise<void>) {
   }
 }
 
-function edit(points: LngLat[]) {
+function edit(points: LngLat[], fit = false) {
   waypoints.value = points
   brought.value = undefined
   savedId.value = undefined
   drawMarkers()
+  if (!points.length) rough = false
   if (points.length < 2) {
     work?.abort()
     busy.value = ''
@@ -103,15 +108,20 @@ function edit(points: LngLat[]) {
     const stop = map!.isStyleLoaded() || map!.getSource('course') ? showSearch(map!, points) : undefined
     signal.addEventListener('abort', () => stop?.())
     let onRoads: boolean
+    let astray: number[] = []
     try {
       const found = await findRoute(points, signal)
       onRoads = found.onRoads
       busy.value = '勾配を調べています…'
-      show(await buildCourse(found.line, signal))
+      const line = rough ? withoutSpurs(found.line) : found.line
+      const c = await buildCourse(line, signal)
+      if (rough) astray = missed(line, points)
+      show(c, fit)
     } finally {
       stop?.()
     }
     if (!onRoads) notice.value = '車道だけではつながらなかったので、自転車向けの経路にしました。歩道や細い道を通ることがあります。経由点を車道の上に動かすと直ることがあります。'
+    else if (astray.length) notice.value = `${astray.map((i) => (i ? i : 'S')).join('・')} の点は近くに車道がなく、離れた所を通っています。遠回りになっていたら、点を道の上に動かすか、右クリックで消してください。`
   })
 }
 
@@ -127,6 +137,7 @@ async function adopt(track: { line: LngLat[]; name?: string }, fallback: string,
   busy.value = '勾配を調べています…'
   const c = await buildCourse(roads?.line ?? track.line, signal)
   waypoints.value = []
+  rough = false
   savedId.value = undefined
   drawMarkers()
   name.value = track.name ?? fallback
@@ -147,14 +158,42 @@ function swapTrack() {
   })
 }
 
+/** A route out of a few rough points: they become the waypoints, to be moved like any other */
+function sketch(points: LngLat[], called: string) {
+  const few = thinned(points)
+  name.value = called
+  rough = true
+  edit(few, true)
+  // There at once, in case no road is found and the points need moving
+  const around = new maplibregl.LngLatBounds()
+  few.forEach((p) => around.extend(p))
+  map!.fitBounds(around, { padding: { top: 60, bottom: 190, left: 390, right: 60 }, maxZoom: 15, duration: 800 })
+  if (few.length < points.length) notice.value = `${points.length} 点のうち、形をよく表す ${MOST} 点を経由点にしました。`
+}
+
+function sketchText() {
+  error.value = ''
+  try {
+    sketch(readPoints(outline.text), '')
+    outline.open = false
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+}
+
 function importFile(ev: Event) {
   const input = ev.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
   void run('読み込み中…', async (signal) => {
-    const track = /\.gpx$/i.test(file.name) ? readGpx(await file.text()) : readFitTrack(new Uint8Array(await file.arrayBuffer()))
-    await adopt(track, file.name.replace(/\.\w+$/, ''), signal)
+    const called = file.name.replace(/\.\w+$/, '')
+    const kind = /\.(\w+)$/.exec(file.name)?.[1]?.toLowerCase()
+    if (kind === 'csv' || kind === 'txt') return sketch(readPoints(await file.text()), called)
+    const track = kind === 'gpx' ? readGpx(await file.text()) : kind === 'kml' ? readKml(await file.text()) : readFitTrack(new Uint8Array(await file.arrayBuffer()))
+    signal.throwIfAborted()
+    if (isOutline(track.line)) sketch(track.line, track.name ?? called)
+    else await adopt(track, called, signal)
   })
 }
 
@@ -221,6 +260,7 @@ function open(r: SavedRoute) {
   error.value = ''
   notice.value = ''
   waypoints.value = r.waypoints
+  rough = false
   brought.value = undefined
   name.value = r.name
   savedId.value = r.id
@@ -312,9 +352,16 @@ onBeforeUnmount(() => {
         <button :disabled="!waypoints.length && !course" @click="reset">クリア</button>
       </div>
       <div class="row">
-        <label class="button">GPX / FIT を読む<input type="file" accept=".gpx,.fit,.zip" hidden @change="importFile" /></label>
+        <label class="button">ファイルを読む<input type="file" accept=".gpx,.fit,.zip,.kml,.csv,.txt" hidden @change="importFile" /></label>
+        <button :aria-expanded="outline.open" @click="outline.open = !outline.open">点を貼る</button>
         <button v-if="hasServer" :aria-expanded="garmin.open" @click="openGarmin">Garmin から</button>
       </div>
+
+      <form v-if="outline.open" class="box" @submit.prevent="sketchText">
+        <label for="points">通る点の座標（1 行に「緯度, 経度」）か、Google マップの「ルート」の URL</label>
+        <textarea id="points" v-model="outline.text" rows="5" required spellcheck="false" placeholder="35.2324, 139.1069&#10;35.2445, 139.0480" />
+        <button>道をつなぐ</button>
+      </form>
 
       <section v-if="garmin.open" class="box">
         <template v-if="garmin.configured">
@@ -386,6 +433,7 @@ p { margin: 0; }
 .busy { display: flex; gap: 10px; align-items: center; color: var(--accent); }
 .busy i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgb(53 240 216 / 25%); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { rotate: 360deg; } }
+textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: 13px/1.5 ui-monospace, monospace; }
 .brought { display: grid; gap: 6px; justify-items: start; }
 .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; max-height: 300px; overflow: auto; }
 .line { display: flex; gap: 6px; margin-bottom: 6px; }
