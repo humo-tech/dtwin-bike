@@ -57,7 +57,7 @@ const line = ref('')
 /** What a tunnel's end flashes with */
 const outside = ref(OUTSIDE[0])
 const demoPower = ref(180)
-const camera = ref<CameraName>('chase')
+const camera = ref<CameraName>('rider')
 const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coach: true, sky: 'now' as keyof typeof SKIES })
 /** 1 at the usual 70% */
 const rush = computed(() => settings.thrill / 70)
