@@ -6,6 +6,7 @@ import { encodeRide, readFitTrack } from '~/lib/fit'
 import type { LngLat } from '~/lib/geo'
 import { download, readGpx, writeGpx } from '~/lib/gpx'
 import { courseBounds, createMap, maplibregl, showCourse, showSearch } from '~/lib/map'
+import { laidOnRoads } from '~/lib/matching'
 import { findRoute } from '~/lib/routing'
 import { shelf } from '~/lib/shelf'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
@@ -22,6 +23,8 @@ const justSaved = ref(false)
 const busy = ref('')
 const error = ref('')
 const notice = ref('')
+/** What was brought in, as recorded and on the roads, while it is on the map */
+const brought = shallowRef<{ line: LngLat[]; roads?: { line: LngLat[]; share: number }; onRoads: boolean }>()
 const routeList = shelf<SavedRoute>(routes)
 const rideList = shelf<SavedRide>(rides)
 const { items: savedRoutes, gone: goneRoutes } = routeList
@@ -81,6 +84,7 @@ async function run(label: string, job: (signal: AbortSignal) => Promise<void>) {
 
 function edit(points: LngLat[]) {
   waypoints.value = points
+  brought.value = undefined
   savedId.value = undefined
   drawMarkers()
   if (points.length < 2) {
@@ -117,13 +121,29 @@ function reset() {
   edit([])
 }
 
-function adopt(track: { line: LngLat[]; name?: string }, fallback: string, signal: AbortSignal) {
-  return buildCourse(track.line, signal).then((c) => {
-    waypoints.value = []
+async function adopt(track: { line: LngLat[]; name?: string }, fallback: string, signal: AbortSignal) {
+  busy.value = '道に沿わせています…'
+  const roads = await laidOnRoads(track.line, signal)
+  busy.value = '勾配を調べています…'
+  const c = await buildCourse(roads?.line ?? track.line, signal)
+  waypoints.value = []
+  savedId.value = undefined
+  drawMarkers()
+  name.value = track.name ?? fallback
+  brought.value = { line: track.line, roads, onRoads: !!roads }
+  show(c, true)
+}
+
+/** Between the track as it was recorded and the same on the roads */
+function swapTrack() {
+  const b = brought.value
+  if (!b?.roads) return
+  const onRoads = !b.onRoads
+  void run('勾配を調べています…', async (signal) => {
+    const c = await buildCourse(onRoads ? b.roads!.line : b.line, signal)
     savedId.value = undefined
-    drawMarkers()
-    name.value = track.name ?? fallback
-    show(c, true)
+    brought.value = { ...b, onRoads }
+    show(c)
   })
 }
 
@@ -201,6 +221,7 @@ function open(r: SavedRoute) {
   error.value = ''
   notice.value = ''
   waypoints.value = r.waypoints
+  brought.value = undefined
   name.value = r.name
   savedId.value = r.id
   drawMarkers()
@@ -309,6 +330,13 @@ onBeforeUnmount(() => {
 
       <p v-if="busy" class="busy" role="status"><i aria-hidden="true" />{{ busy }}</p>
       <p v-if="notice" class="muted" role="status">{{ notice }}</p>
+      <div v-if="brought && !busy" class="muted brought" role="status">
+        <template v-if="!brought.roads">OpenStreetMap の道にうまく重ならなかったので、記録された軌跡のままです。</template>
+        <template v-else>
+          <p>{{ brought.onRoads ? `OpenStreetMap の道に沿わせました（${Math.floor(brought.roads.share * 100)}%）。` : '記録された軌跡のままです。' }}</p>
+          <button @click="swapTrack">{{ brought.onRoads ? '元の軌跡に戻す' : '道に沿わせる' }}</button>
+        </template>
+      </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
 
       <section>
@@ -358,6 +386,7 @@ p { margin: 0; }
 .busy { display: flex; gap: 10px; align-items: center; color: var(--accent); }
 .busy i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgb(53 240 216 / 25%); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { rotate: 360deg; } }
+.brought { display: grid; gap: 6px; justify-items: start; }
 .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; max-height: 300px; overflow: auto; }
 .line { display: flex; gap: 6px; margin-bottom: 6px; }
 .line > :last-child { flex: none; }

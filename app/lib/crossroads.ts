@@ -67,7 +67,7 @@ const unit = (a: XY, b: XY): XY => {
   return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
 }
 
-function crossings(a: Line, b: Line): XY[] {
+export function crossings(a: Line, b: Line): XY[] {
   if (a.bounds[0] > b.bounds[2] || b.bounds[0] > a.bounds[2] || a.bounds[1] > b.bounds[3] || b.bounds[1] > a.bounds[3]) return []
   const out: XY[] = []
   for (let i = 1; i < a.pts.length; i++) {

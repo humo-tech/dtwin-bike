@@ -19,13 +19,14 @@ There is no linter. The tests don't render anything, so check visual changes in 
 
 ## Architecture
 
-Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which only proxies the Garmin API and has the coach's lines written and spoken. Logic lives in `app/lib`; the two pages wire it together: `app/pages/index.vue` (planner) and `app/pages/ride/[id].vue` (the ride loop: power → `physics.ts` → distance `s` → camera, HUD, trainer grade, recording). Routes and rides are stored in IndexedDB (`store.ts`).
+Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which only proxies the Garmin API and has the coach's lines written and spoken. Logic lives in `app/lib`, and in `shared/` what the server needs too; the two pages wire it together: `app/pages/index.vue` (planner) and `app/pages/ride/[id].vue` (the ride loop: power → `physics.ts` → distance `s` → camera, HUD, trainer grade, recording). Routes and rides are stored in IndexedDB (`store.ts`); deleting one takes effect at once, and `shelf.ts` keeps it in the list for ten seconds to be put back. Trainer, power meter and heart rate come over Web Bluetooth (`ftms.ts`); a power meter's watts win over the trainer's.
 
 ### Waypoints to course
 
 `routing.ts` → `buildCourse.ts` → `course.ts`
 
 - `findRoute()` tries BRouter `moped` first (carriageways only, no motorways), then `moped` with the points moved onto a road, then `fastbike`, then OSRM. These are public servers. `onRoads: false` means a fallback that may use footways, and the planner says so.
+- Imported tracks (GPX / FIT / Garmin) have no waypoints. `matching.ts` lays them on the roads of the vector tiles first (Viterbi; `matchTo` is pure, testable), in the browser only: a track may start at somebody's home, so don't send it to a matching service. Where the roads don't fit, the recorded line is kept.
 - `buildCourse()` resamples to 10 m and reads elevation from Mapterhorn DEM tiles (`dem.ts`).
 - The DEM is the ground surface, so bridges and tunnels are interpolated in a straight line between their ends. BRouter does not return bridge or tunnel tags; `findStructures` in `streets.ts` matches the course against `brunnel` in the vector tiles instead.
 - Saved routes without `tunnels` predate that step; the ride page rebuilds and re-saves them.
@@ -35,7 +36,7 @@ Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which
 MapLibre draws the terrain, ground, far roads, motorways, footpaths, water, labels and sky (style in `map.ts`). The ridden road, the streets within 150 m of it, buildings, trees, tunnels and rider are one Three.js scene inside a MapLibre custom layer (`riderLayer.ts`), sharing its WebGL context and depth buffer.
 
 - The map's own roads are cut out of its tiles along the course (`roadTiles.ts`, the `along://` protocol), and the coloured course line is not drawn on the ride page: both would show beside our road wherever it leaves the ground.
-- The scene is in metres centred on the rider: x east, y up, z south. The `follow` methods of `road`, `city` and `scenery` reposition their groups every frame.
+- The scene is in metres centred on the rider: x east, y up, z south. Each part (`road`, `city`, `scenery`, `water`, …) has a `follow` that repositions its group every frame. A new one is wired up in `riderLayer.ts` in four places: added to the scene, followed, hidden while the camera is in a tunnel, and disposed.
 - The camera matrix is MapLibre's, so Three's frustum culling can't be relied on; hence `frustumCulled = false` on some meshes.
 - There are two height profiles. Physics, trainer grade and recordings use the smoothed `course`; anything on screen must use `road.heightAt(s)`, or it floats above or sinks into the road.
 - `roadPath.ts` is the pure, testable geometry; `road.ts` turns it into meshes in stretches, and `sideStreets.ts` adds the streets round each stretch, blended to the ridden road's height. `crossroads.ts` (pure, testable) finds the junctions; they reach `roadShader.ts` as the `aMouth` attribute, which breaks lines and paints crossings. `city.ts` builds buildings per z14 vector tile. Their shapes and heights come from OSM; windows, shops, signs and roofs are invented. `footprints.ts` (pure, testable) keeps two faces from sharing a place, which flickers: buildings across a tile's edge are cut there, and those inside others are dropped or raised.
@@ -62,7 +63,9 @@ MapLibre keeps its camera above the terrain and has no public way to turn that o
 
 ### GitHub Pages
 
-`pnpm build:pages` makes a static copy with no `server/`; `public.hasServer` is false there, and hides what needs it. It is served under `/<repo>/`, so build URLs from `NUXT_APP_BASE_URL`, never from `/`.
+Every push to `main` publishes to https://humo-tech.github.io/dtwin-bike/ once tests and type check pass (`.github/workflows/pages.yml`), so a push is a release.
+
+`pnpm build:pages` makes a static copy with no `server/`; `public.hasServer` is false there, and hides what needs it. It is served under `/<repo>/`, so never write a URL from `/` by hand. Nothing secret may go into that build, GitHub Secrets included: it all ends up in public files.
 
 ### Keys
 

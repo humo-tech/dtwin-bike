@@ -11,7 +11,7 @@ pnpm test && pnpm typecheck
 
 ## 使い方
 
-1. 地図をクリックして経由点を置く（ドラッグで移動、右クリックで削除）か、GPX / FIT を読み込む。
+1. 地図をクリックして経由点を置く（ドラッグで移動、右クリックで削除）か、GPX / FIT を読み込む。読み込んだ軌跡は GPS のずれを直して OpenStreetMap の道に沿わせる（「元の軌跡に戻す」で戻せる。道と重ならない軌跡はそのまま使う）。
 2. 保存して「走る」。トレーナー（FTMS）、パワーメーター、心拍計を Bluetooth でつなぐ（パワーメーターがあればその値を優先）。なければデモ走行（↑ / ↓ でパワー、`c` でカメラ）。
 3. 終了後に FIT をダウンロードし、Garmin Connect の[インポート](https://connect.garmin.com/modern/import-data)に入れる。
 
@@ -30,6 +30,8 @@ Pages はファイルを配るだけなので、サーバーの要る Garmin 連
 | ベクトルタイル | [OpenFreeMap](https://openfreemap.org)（OpenStreetMap / OpenMapTiles スキーマ）。スタイルは `app/lib/map.ts` |
 | 地形・標高 | [Mapterhorn](https://mapterhorn.com)（日本は国土地理院の 1 / 5 / 10 m DEM） |
 | 経路 | [BRouter](https://brouter.de) の `moped`（車道のみ、自動車専用道は避ける）。つながらなければ `fastbike`、FOSSGIS の OSRM（bike）の順。どちらも公共サーバーなので、多人数に公開するなら自前で立てる |
+
+読み込んだ軌跡は、ベクトルタイルの道路のうち全体として最もありそうな並びに当てはめる（`app/lib/matching.ts`）。計算はブラウザの中だけで行い、軌跡をどこにも送らない。
 
 勾配は 10 m ごとに標高を取り、ならして求める（`app/lib/course.ts`）。DEM は地表の高さなので、橋とトンネルは両端を直線で結ぶ。橋とトンネルの場所は、どのルートでもベクトルタイルの道路（`brunnel`）と突き合わせて判定する（`streets.ts`）。
 

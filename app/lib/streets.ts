@@ -26,8 +26,10 @@ export const localTo = (anchor: LngLat) => {
   return (p: LngLat): [number, number] => [(p[0] - anchor[0]) * lngM, (p[1] - anchor[1]) * LAT_M]
 }
 
-interface Way extends Line {
+export interface Way extends Line {
   cls: string
+  /** Traffic runs only the way the line is drawn */
+  oneway?: boolean
 }
 
 /** The lines of the streets within `margin` metres of the box round these points */
@@ -56,7 +58,7 @@ export async function linesAround(points: LngLat[], toLocal: (p: LngLat) => XY, 
           const way = makeLine(part.map((p) => toLocal(lngLat(p[0], p[1]))), profile, brunnel)
           const { bounds } = way
           if (bounds[2] < box[0]![0] || bounds[0] > box[0]![1] || bounds[3] < box[1]![0] || bounds[1] > box[1]![1]) continue
-          out.push({ ...way, cls })
+          out.push({ ...way, cls, oneway: f.properties.oneway === 1 })
         }
       }
     }
