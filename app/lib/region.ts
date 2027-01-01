@@ -34,7 +34,7 @@ export interface Region {
   /** What grows in place of plants that don't belong */
   instead: Partial<Record<Plant, Plant>>
   /** The sky by day, if it's not as clear as ours */
-  air: { zenith?: string; horizon?: string; fog?: string }
+  air: { zenith?: string; horizon?: string }
 }
 
 export const JAPAN: Region = {
@@ -86,7 +86,7 @@ export const BRITAIN: Region = {
   rolls: 0,
   paving: [[0.24, 0.235, 0.24], [0.33, 0.32, 0.31]],
   instead: { ...OTHER.instead, cosmos: 'flower', sunflower: 'flower' },
-  air: { zenith: '#5a90c6', horizon: '#c2d2dd', fog: '#b3c3cf' },
+  air: { zenith: '#5a90c6', horizon: '#b0d0ea' },
 }
 
 const BRITISH = new Set(['GB', 'IM', 'JE', 'GG', 'GI'])

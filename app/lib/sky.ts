@@ -13,7 +13,6 @@ void main() {
 }`
 
 const fragmentShader = /* glsl */ `${LIGHT_GLSL}
-uniform vec3 uFog;
 uniform float uNight;
 uniform float uLand; // 1 to have the land below, as the light that comes up from it
 varying vec3 vDir;
@@ -34,7 +33,7 @@ void main() {
   float star = step(0.9975, hash(cell)) * smoothstep(0.5, 0.1, length(fract(dir * 190.0) - 0.5));
   color += star * smoothstep(0.05, 0.3, h) * (uNight + 0.25 * uDusk) * (0.4 + 0.6 * hash(cell + 7.0));
   // Into the haze of the ground, and nothing else below the horizon
-  color = mix(uFog, color, smoothstep(-0.01, 0.11, dir.y));
+  color = mix(uHorizon, color, smoothstep(-0.01, 0.11, dir.y));
   color = mix(color, lit(vec3(0.16, 0.17, 0.12), vec3(0.0, 1.0, 0.0), vec3(0.09, 0.10, 0.21), vec3(0.0), vec3(0.3, 0.16, 0.14)), uLand * smoothstep(0.02, -0.1, dir.y));
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>

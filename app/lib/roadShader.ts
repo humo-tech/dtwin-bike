@@ -1,4 +1,3 @@
-import { haze } from './haze'
 import { LIGHT_GLSL, lightUniforms } from './light'
 import { JAPAN, type Region } from './region'
 import { ASPHALT_M, asphalt, paving, STONE, STONES, SURFACE_GLSL, surfaceMap } from './surface'
@@ -38,8 +37,6 @@ void main() {
 const fragmentShader = /* glsl */ `${LIGHT_GLSL}${SURFACE_GLSL}
 uniform sampler2D uAsphalt;
 uniform sampler2D uPaving;
-uniform vec3 uFog;
-uniform float uHaze;
 uniform vec3 uCamera;
 uniform float uLength;
 uniform float uGuide;
@@ -222,7 +219,7 @@ void main() {
   color = mix(sodium, color, outside);
   // Out of the mouth, everything is lost in the light
   color = mix(color, uLight, uInside * outside * 0.82);
-  color = mix(color, uFog, outside * (1.0 - uInside) * 0.88 * (1.0 - exp(-pow(length(vFromRider) / uHaze, 1.5))));
+  color = mix(color, uHorizon, outside * (1.0 - uInside) * hazeAt(length(vFromRider)));
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
 }`
@@ -240,5 +237,5 @@ export const roadMaterial = (length: number) =>
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 }, ...paved(JAPAN), uAsphalt: { value: surfaceMap(asphalt(), 2.8) }, uPaving: { value: surfaceMap(paving(), 3) } },
+    uniforms: { ...lightUniforms, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 }, ...paved(JAPAN), uAsphalt: { value: surfaceMap(asphalt(), 2.8) }, uPaving: { value: surfaceMap(paving(), 3) } },
   })

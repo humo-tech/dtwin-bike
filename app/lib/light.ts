@@ -1,7 +1,7 @@
 // The light of the scene, and the one place it's set: dusk as the app was drawn, day, night, or between. Every
 // shader of ours shares these uniforms
 import { Color, Matrix4, Vector3, type DepthTexture } from 'three'
-import { fog, haze } from './haze'
+import { fog, haze, HAZE_GLSL, setHaze } from './haze'
 import type { Region } from './region'
 
 /** Shares of each, adding up to 1 */
@@ -31,9 +31,9 @@ export function blend(l: Light, shades: Shades): string {
 }
 export const between = (l: Light, values: [dusk: number, day: number, night: number]) => l.dusk * values[0] + l.day * values[1] + l.night * values[2]
 
-const FOG: Shades = ['#4a3058', '#a3c4de', '#11152f']
 const ZENITH: Shades = ['#141a44', '#2a78d4', '#050918']
-const HORIZON: Shades = ['#f0776c', '#a6cdec', '#27336b']
+/** The haze has this colour too, so that the land ends in the sky without a seam */
+const HORIZON: Shades = ['#f0776c', '#9fd0f8', '#27336b']
 /** What shows at the end of a tunnel */
 export const OUTSIDE: Shades = ['#ff9a78', '#e6f3ff', '#26305e']
 
@@ -52,7 +52,7 @@ export const lightUniforms = {
   /** The sky overhead, and low down */
   uZenith: { value: new Color(ZENITH[0]) },
   uHorizon: { value: new Color(HORIZON[0]) },
-  uFog: { value: new Color(FOG[0]) },
+  uHaze: haze,
   uLight: { value: new Color(OUTSIDE[0]) },
   /** What the sun sees, from `shadows.ts`; not there yet, or in a tunnel, `uShadowOn` is 0 */
   uShadowMap: { value: null as DepthTexture | null },
@@ -62,7 +62,7 @@ export const lightUniforms = {
 
 /** For a fragment shader: `lit` takes the shader's own dusk, and adds whatever else shines. Where shadows fall,
  * set `shade` to `sunlit` of the place first, in metres from the rider */
-export const LIGHT_GLSL = /* glsl */ `
+export const LIGHT_GLSL = /* glsl */ `${HAZE_GLSL}
 uniform float uDusk;
 uniform float uLamp;
 uniform vec3 uAmbient;
@@ -122,10 +122,9 @@ export function setAir(of: Region['air']) {
   setLight(current, nearness)
 }
 
-/** `near` is how close the haze comes: 0 for some way off, 1 for a hundred metres or two, and beyond */
+/** `near` is how close the haze comes, as `setHaze` has it */
 export function setLight(l: Light, near = 0) {
-  haze.value = 480 * 0.34 ** near
-  fog.density = 1 / haze.value
+  setHaze(near)
   current = l
   nearness = near
   const u = lightUniforms
@@ -140,8 +139,7 @@ export function setLight(l: Light, near = 0) {
   u.uSunDir.value.set(...l.sun).normalize().lerp(MOON, l.night).normalize()
   u.uZenith.value.set(blend(l, [ZENITH[0], air.zenith ?? ZENITH[1], ZENITH[2]]))
   u.uHorizon.value.set(blend(l, [HORIZON[0], air.horizon ?? HORIZON[1], HORIZON[2]]))
-  u.uFog.value.set(blend(l, [FOG[0], air.fog ?? FOG[1], FOG[2]]))
-  fog.color.copy(u.uFog.value)
+  fog.color.copy(u.uHorizon.value)
   u.uLight.value.set(blend(l, OUTSIDE))
   for (const f of listeners) f(l)
 }

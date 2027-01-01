@@ -6,7 +6,6 @@ import type { LngLat } from './geo'
 import { heightIn, triangles, type Shape } from './groundMesh'
 import type { Name, Square } from './groundPaint'
 import type { Made } from './ground.worker'
-import { haze } from './haze'
 import { LIGHT_GLSL, lightUniforms } from './light'
 
 const COARSE = 10 // 30 km or so across
@@ -36,8 +35,6 @@ void main() {
 const fragmentShader = /* glsl */ `${LIGHT_GLSL}
 uniform sampler2D uPicture;
 uniform float uMetres;
-uniform vec3 uFog;
-uniform float uHaze;
 varying vec2 vUv;
 varying vec3 vNormal2;
 varying vec3 vFromRider;
@@ -64,7 +61,7 @@ void main() {
   base = mix(base, vec3(0.24, 0.22, 0.17), smoothstep(0.35, 0.7, 1.0 - n.y) * 0.6);
   shade = sunlit(vFromRider, n);
   vec3 color = lit(base, n, vec3(0.09, 0.10, 0.21), vec3(0.03, 0.03, 0.07), vec3(0.34, 0.16, 0.14));
-  color = mix(color, uFog, 0.96 * (1.0 - exp(-pow(d / uHaze, 1.5))));
+  color = mix(color, uHorizon, hazeAt(d));
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
 }`
@@ -124,7 +121,7 @@ export class Ground {
     picture.anisotropy = 8
     picture.needsUpdate = true
     picture.onUpdate = () => image.close()
-    p.mesh = new Mesh(g, new ShaderMaterial({ vertexShader, fragmentShader, side: DoubleSide, uniforms: { ...lightUniforms, uHaze: haze, uPicture: { value: picture }, uMetres: { value: p.metres } } }))
+    p.mesh = new Mesh(g, new ShaderMaterial({ vertexShader, fragmentShader, side: DoubleSide, uniforms: { ...lightUniforms, uPicture: { value: picture }, uMetres: { value: p.metres } } }))
     // Before the tunnels' mouths, which are cut through it (`tunnel.ts`)
     p.mesh.renderOrder = -10
     p.shape = shape

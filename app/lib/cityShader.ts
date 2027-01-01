@@ -1,6 +1,5 @@
 // The faces of the buildings: everything is drawn in metres on the wall, so a window is the
 // size of a window whatever the zoom
-import { haze } from './haze'
 import { LIGHT_GLSL, lightUniforms } from './light'
 import { JAPAN, type Region } from './region'
 import { CanvasTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter, ShaderMaterial, SRGBColorSpace, Vector3 } from 'three'
@@ -96,8 +95,6 @@ void main() {
 const fragmentShader = /* glsl */ `${LIGHT_GLSL}
 uniform float uTime;
 uniform sampler2D uSigns;
-uniform vec3 uFog;
-uniform float uHaze;
 uniform vec3 uWalls[12]; // four each for houses, blocks and towers
 uniform vec3 uRoofs[4];
 uniform float uBrick;
@@ -380,7 +377,9 @@ void main() {
   // Low down it's the houses opposite that are mirrored, not the sky
   color += mirrored(normalize(vNormal2), normalize(uCamera - vFromRider)) * glassy * (0.35 + 0.65 * smoothstep(3.0, 25.0, vWall.y));
 
-  color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / uHaze, 1.5))));
+  // Far off it takes on the sky right behind it, bluer higher up, where the haze is thinner too
+  float thin = 1.0 - 0.35 * smoothstep(20.0, 160.0, vFromRider.y);
+  color = mix(color, skyAt(normalize(vFromRider - uCamera)), hazeAt(length(vFromRider)) * thin);
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
 }`
@@ -398,6 +397,6 @@ export function cityMaterial() {
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { uTime: { value: 0 }, uSigns: { value: paintSigns([]) }, ...dressed(JAPAN), ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() } },
+    uniforms: { uTime: { value: 0 }, uSigns: { value: paintSigns([]) }, ...dressed(JAPAN), ...lightUniforms, uCamera: { value: new Vector3() } },
   })
 }

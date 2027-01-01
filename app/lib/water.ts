@@ -4,7 +4,6 @@ import { BufferGeometry, DataTexture, DoubleSide, Float32BufferAttribute, Group,
 import { sampleElevation } from './dem'
 import { contains } from './footprints'
 import type { LngLat } from './geo'
-import { haze } from './haze'
 import { LIGHT_GLSL, lightUniforms } from './light'
 import { N, vectorTile } from './tiles'
 import { bank, flowAt, pieces, ribbon, type Pt } from './waterShape'
@@ -40,8 +39,6 @@ void main() {
 
 const fragmentShader = /* glsl */ `
 uniform float uTime;
-uniform float uHaze;
-uniform vec3 uFog;
 uniform sampler2D uNoise;
 varying vec2 vAt;
 varying vec2 vFlow;
@@ -83,7 +80,7 @@ void main() {
 
   vec3 deep = mix(vec3(0.035, 0.20, 0.32), vec3(0.06, 0.33, 0.40), clamp(0.5 + broad * 3.0 + slow * 1.2, 0.0, 1.0));
   vec3 color = lit(deep, n, vec3(0.42, 0.44, 0.75), vec3(0.10, 0.10, 0.2), vec3(0.5, 0.25, 0.2)) * 1.25;
-  color = mix(color, uFog, glance * 0.6);
+  color = mix(color, uHorizon, glance * 0.6);
 
   // Lines of light on the current, and white water by the bank and where it's steep
   vec3 white = lit(vec3(0.9, 0.96, 1.0), vec3(0.0, 1.0, 0.0), vec3(0.42, 0.40, 0.62), vec3(0.1), vec3(0.4, 0.25, 0.2));
@@ -95,7 +92,7 @@ void main() {
   float glint = pow(max(0.0, dot(n, normalize(eye + uSunDir))), 90.0);
   color += (uSun + vec3(0.9, 0.45, 0.3) * uDusk) * glint * 0.7;
 
-  color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(d / uHaze, 1.5))));
+  color = mix(color, uHorizon, hazeAt(d));
   gl_FragColor = vec4(color, 0.95 * (1.0 - smoothstep(350.0, 1100.0, d)));
   #include <colorspace_fragment>
 }`
@@ -138,7 +135,7 @@ export class Water {
     side: DoubleSide,
     transparent: true,
     depthWrite: false,
-    uniforms: { ...lightUniforms, uTime: { value: 0 }, uHaze: haze, uCamera: { value: new Vector3() }, uNoise: { value: noise() } },
+    uniforms: { ...lightUniforms, uTime: { value: 0 }, uCamera: { value: new Vector3() }, uNoise: { value: noise() } },
   })
 
   update(at: LngLat) {
