@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Ride: the trainer's power moves you along the route, and the route's slope goes back to it
 import { buildCourse } from '~/lib/buildCourse'
+import { clearView, droneAt, eyesAt, slopeAt } from '~/lib/camera'
 import { Coach, type Cue } from '~/lib/coach'
 import { headingAt, pointAt, tunnelAt, valueAt, type Course } from '~/lib/course'
 import { encodeRide, type Sample } from '~/lib/fit'
@@ -24,10 +25,12 @@ const SETTINGS_KEY = 'dtwin-bike:settings'
 const AUTOSAVE_MS = 15_000
 const STALE_MS = 3000
 const FOV = 36.87
+/** Until the trainer has taken up a new slope, in seconds: it's told that much ahead */
+const TRAINER_LAG = 1
 const CAMERAS = {
   chase: { label: '追走', back: 15, up: 5, ahead: 11 },
   drone: { label: 'ドローン', back: 90, up: 55, ahead: 25 },
-  rider: { label: '一人称', back: 0.5, up: 2.3, ahead: 26 },
+  rider: { label: '一人称', back: 0.5, up: eyesAt(0), ahead: 26 },
 } as const
 /** The chase camera when speed is made the most of: low, and close behind */
 const CLOSE = { back: 8.5, up: 3.1, ahead: 12 }
@@ -251,6 +254,13 @@ const onKey = (ev: KeyboardEvent) => {
   ev.preventDefault()
 }
 
+const unit = ([e, n]: [number, number], or: [number, number]): [number, number] => {
+  const l = Math.hypot(e, n)
+  return l > 0.01 ? [e / l, n / l] : or
+}
+/** From the rider to what's behind them, or so many radians on round their left */
+const round = ([e, n]: [number, number], turn: number): [number, number] => [-e * Math.cos(turn) - n * Math.sin(turn), -n * Math.cos(turn) + e * Math.sin(turn)]
+
 function start(c: Course, stage: Stage, calm: boolean) {
   let s = 0
   let v = 0
@@ -262,7 +272,13 @@ function start(c: Course, stage: Stage, calm: boolean) {
   let ground: number | undefined
   let left = 0
   let bend = 1
-  let cam = { ...CAMERAS[camera.value] } as { back: number; up: number; ahead: number }
+  let cam = { ...CAMERAS[camera.value], turn: 0 } as { back: number; up: number; ahead: number; turn: number }
+  // The drone: how long it has been up, which way it takes to be ahead (slower to turn than the road), and how it keeps clear of roofs
+  let aloft = 0
+  let steady = headingAt(c, 0)
+  let clear = { near: 1, high: 1 }
+  let wanted = clear
+  let clearedAt = -Infinity
   let heading = headingAt(c, 0)
   let last = performance.now()
   let hudAt = 0
@@ -334,7 +350,7 @@ function start(c: Course, stage: Stage, calm: boolean) {
       }
       if (now - gradeAt > 500) {
         gradeAt = now
-        trainer?.setGrade(((grade + windGrade(v, air, rider)) * settings.difficulty) / 100)
+        trainer?.setGrade(((valueAt(c, c.grade, s + v * TRAINER_LAG) + windGrade(v, air, rider)) * settings.difficulty) / 100)
       }
       crank += ((cadence ?? 0) / 60) * Math.PI * 2 * real
       wheel += (v / 0.33) * real
@@ -375,15 +391,34 @@ function start(c: Course, stage: Stage, calm: boolean) {
     const view = bore && camera.value === 'drone' ? 'chase' : camera.value
     const much = rush.value
     const want: { back: number; up: number; ahead: number } = { ...CAMERAS[view] }
+    if (view === 'rider') want.up = eyesAt(v)
+    steady = unit([steady[0] + (to[0] - steady[0]) * soft(0.6), steady[1] + (to[1] - steady[1]) * soft(0.6)], to)
+    let facing = 0
+    if (view === 'drone') {
+      const shot = droneAt(calm ? 0 : aloft)
+      aloft += Math.min(real, 0.5)
+      facing = shot.turn
+      if (now - clearedAt > 400) {
+        clearedAt = now
+        const out = round(steady, shot.turn)
+        wanted = clearView(shot, (m) => stage.city.roofAt(offset(at, out[0] * m, out[1] * m)) - ground!)
+      }
+      const k = soft(0.8)
+      clear = { near: clear.near + (wanted.near - clear.near) * k, high: clear.high + (wanted.high - clear.high) * k }
+      Object.assign(want, { back: shot.back * clear.near, up: shot.up * clear.high, ahead: shot.ahead })
+    } else aloft = 0
     if (view === 'chase') for (const k of ['back', 'up', 'ahead'] as const) want[k] = Math.max(k === 'back' ? 6.5 : k === 'up' ? 2.6 : 0, want[k] + (CLOSE[k] - want[k]) * much)
     if (bore && view === 'chase') Object.assign(want, { back: Math.min(9, want.back), up: 2.7 })
     const k = soft(2.5)
-    cam = { back: cam.back + (want.back - cam.back) * k, up: cam.up + (want.up - cam.up) * k, ahead: cam.ahead + (want.ahead - cam.ahead) * k }
+    // Round by the shorter way
+    const veer = Math.atan2(Math.sin(facing - cam.turn), Math.cos(facing - cam.turn))
+    cam = { back: cam.back + (want.back - cam.back) * k, up: cam.up + (want.up - cam.up) * k, ahead: cam.ahead + (want.ahead - cam.ahead) * k, turn: cam.turn + veer * k }
     // In a bend it closes up, before the corner comes between
     const before = pathHeading(c, Math.max(0, s - cam.back))
     bend += (0.5 + 0.5 * Math.max(0, before[0] * to[0] + before[1] * to[1]) - bend) * soft(4)
     // Close behind, the camera keeps to the road already ridden, clear of the corner buildings
-    const straight = offset(at, -heading[0] * cam.back, -heading[1] * cam.back)
+    const behind = round(view === 'drone' ? steady : heading, cam.turn)
+    const straight = offset(at, behind[0] * cam.back, behind[1] * cam.back)
     const trail = s - cam.back * bend
     const from = (view === 'chase' || bore) && trail > 0 ? onRoad(trail) : straight
     const inside = !!bore && trail > 0 && !!tunnelAt(c, trail) && stage.road.heightAt(trail) !== undefined
@@ -391,13 +426,13 @@ function start(c: Course, stage: Stage, calm: boolean) {
     wasInside = inside
     // The chase camera looks past the rider, so they stay in the middle
     const past = direction(from, at)
-    const aim = view === 'chase' ? [past[0] * 0.8 + heading[0] * 0.2, past[1] * 0.8 + heading[1] * 0.2] : heading
+    const aim = view === 'chase' ? [past[0] * 0.8 + heading[0] * 0.2, past[1] * 0.8 + heading[1] * 0.2] : view === 'drone' ? steady : heading
     const target = offset(at, aim[0]! * cam.ahead, aim[1]! * cam.ahead)
     // Never under a hillside
     const deck = stage.road.heightAt(Math.max(0, trail)) ?? ground
-    const eye = bore ? deck + Math.min(cam.up, 3.2) : Math.max(ground + cam.up, (terrainAt(from) ?? ground) + Math.min(cam.up, 3))
-    const rise = ((stage.road.heightAt(Math.min(c.length, s + cam.ahead)) ?? terrainAt(target) ?? ground) - ground) * 0.6
-    const sight = ground + Math.min(rise, eye - ground - 0.5)
+    const eye = bore ? deck + Math.min(cam.up, 3.2) : Math.max(ground + cam.up, (terrainAt(from) ?? ground) + Math.min(cam.up, view === 'drone' ? 12 : 3))
+    const slope = slopeAt(stage.road.heightAt, s, c.length) ?? grade / 100
+    const sight = ground + Math.min(slope * cam.ahead * 0.6, eye - ground + (view === 'rider' ? 1 : -0.5))
     const near = (p: [number, number], y: number): [number, number, number] => [(p[0] - at[0]) * 111_195 * Math.cos((at[1] * Math.PI) / 180), y - ground!, -(p[1] - at[1]) * 111_195]
     // The faster, the wider: what's beside the road goes by quicker
     const pace = Math.min(1, v / 15)
@@ -405,7 +440,7 @@ function start(c: Course, stage: Stage, calm: boolean) {
     fov += (FOV + 20 * still * pace - fov) * soft(1.5)
     const roll = -lean * 0.3 * still
     if (!calm) stage.streaks.update(Math.min(real, 0.1), wind, [heading[0] * v * Math.min(real, 0.1), heading[1] * v * Math.min(real, 0.1)], near(from, eye))
-    stage.render({ visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, fov, roll, crank, wheel, effort: hud.power / 320, sway: hud.speed / 45 })
+    stage.render({ visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade: (slopeAt(stage.road.heightAt, s, c.length, 4) ?? grade / 100) * 100, camera: near(from, eye), target: near(target, sight), inside, lean, fov, roll, crank, wheel, effort: hud.power / 320, sway: hud.speed / 45 })
 
     if (now - hudAt > 200) {
       hudAt = now

@@ -76,9 +76,11 @@ export const EASE = 30 // rows
  * course's profile, eased into the road outside.
  */
 export function roadHeights(across: number[][], course: number[], inside: boolean[] = []): number[] {
-  const top = across.map((g, i) => (inside[i] ? -Infinity : Math.max(...g)))
+  // Over the course's profile, so that a steady climb counts as even: the road then rises and falls with the slope the
+  // trainer gives, and not with every bump in the ground
+  const top = across.map((g, i) => (inside[i] ? -Infinity : Math.max(...g) - course[i]!))
   const at = (v: number[], i: number) => v[Math.min(v.length - 1, Math.max(0, i))]!
-  const REACH = 4
+  const REACH = 8
   // The highest within reach, then an average over the same reach: that can't dip below the ground
   const high = top.map((_, i) => {
     let m = -Infinity
@@ -95,7 +97,7 @@ export function roadHeights(across: number[][], course: number[], inside: boolea
       sum += h
       n++
     }
-    const ground = sum / n
+    const ground = course[i]! + sum / n
     const gap = course[i]! - ground
     const t = Math.min(1, Math.max(0, (gap - 2.5) / 2.5))
     return ground + gap * t * t * (3 - 2 * t)

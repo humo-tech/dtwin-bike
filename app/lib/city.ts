@@ -283,6 +283,20 @@ export class City {
     return t?.outlines?.some((r) => contains(r, at, (0.4 * N) / t.metres))
   }
 
+  /** Metres above the sea of the highest roof here; -Infinity where there's none, or none known */
+  roofAt(p: LngLat): number {
+    const [mx, my] = mercator(p)
+    const [x, y] = [Math.floor(mx * N), Math.floor(my * N)]
+    const t = this.tiles.get(`${x}/${y}`)
+    if (!t?.built) return -Infinity
+    const at: Pt = [(mx * N - x) * (t.metres / N), (my * N - y) * (t.metres / N)]
+    let top = -Infinity
+    for (const { f, at: mid, reach } of t.built) {
+      if (Math.hypot(at[0] - mid[0], at[1] - mid[1]) <= reach && f.ground + f.height > top && contains(f.rings[0]!, at, 1)) top = f.ground + f.height
+    }
+    return top
+  }
+
   /** Puts the tiles where they are, seen from the rider */
   follow(at: LngLat, altitude: number, camera: [number, number, number], seconds: number) {
     this.material.uniforms.uCamera!.value.set(...camera)

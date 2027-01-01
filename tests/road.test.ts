@@ -35,6 +35,15 @@ it('never lays the road under the ground, and lifts it over a valley on a bridge
   expect(h[100]).toBeCloseTo(50, 5)
 })
 
+it('climbs with the course, not with every bump in the ground', () => {
+  const course = Array.from({ length: 200 }, (_, i) => i * 0.2) // 10%
+  const even = roadHeights(course.map((y) => [y, y, y]), course)
+  even.forEach((y, i) => expect(y).toBeCloseTo(course[i]!, 5)) // no higher than it must be, for all the climbing
+  const bumpy = course.map((y, i) => y + Math.sin(i) * 0.5)
+  const h = roadHeights(bumpy.map((y) => [y, y, y]), course)
+  for (let i = 20; i < 180; i++) expect(Math.abs(h[i]! - h[i - 1]! - 0.2)).toBeLessThan(0.03)
+})
+
 it('paves footways in town, not trails', () => {
   expect(profileOf('path', 'footway')?.kind).toBe('lane')
   expect(profileOf('path', 'footway', 'unpaved')?.kind).toBe('path')
