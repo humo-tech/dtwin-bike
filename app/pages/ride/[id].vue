@@ -58,7 +58,7 @@ const line = ref('')
 const outside = ref(OUTSIDE[0])
 const demoPower = ref(180)
 const camera = ref<CameraName>('chase')
-const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coach: true, sky: 'dusk' as keyof typeof SKIES })
+const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coach: true, sky: 'now' as keyof typeof SKIES })
 /** 1 at the usual 70% */
 const rush = computed(() => settings.thrill / 70)
 const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: undefined as number | undefined, speed: 0, grade: 0, s: 0, odo: 0, time: 0, lap: 1 })
@@ -424,7 +424,7 @@ watch(settings, (v) => localStorage.setItem(SETTINGS_KEY, JSON.stringify(v)))
 /** Light, haze and sky, as the settings have them */
 function air() {
   if (!ready) return
-  const sky = SKIES[settings.sky] ?? SKIES.dusk
+  const sky = SKIES[settings.sky] ?? SKIES.now
   setAir(map!, sky.light ?? lightAt(new Date(), course.value!.points[0]!), rush.value)
   outside.value = blend(lightNow(), OUTSIDE)
 }
