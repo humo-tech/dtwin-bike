@@ -236,6 +236,8 @@ export class Roadside {
     post: new CylinderGeometry(0.045, 0.045, 0.85, 8).translate(0, 0.42, 0),
     glint: new CylinderGeometry(0.05, 0.05, 0.13, 8).translate(0, 0.72, 0),
     box: new BoxGeometry(1, 1.83, 0.7).translate(0, 0.915, -0.35),
+    // Flush with the pavement and down into the ground, which may lie well below it
+    base: new BoxGeometry(1, 1.7, 1).translate(0, -0.85 + 0.07, -0.4),
     face: new PlaneGeometry(0.94, 1.72).translate(0, 0.93, 0.012),
     glow: new PlaneGeometry(4.4, 4.4).rotateX(-Math.PI / 2).translate(0, 0.03, 1.1),
   }
@@ -321,7 +323,7 @@ export class Roadside {
     const kerb = (i: number) => (rows[i]!.kind > 1 ? 0.15 : 0)
 
     const ribbon = new Ribbon()
-    const stands: Record<Exclude<Plant, 'hydrangea' | 'tree'> | 'blossom' | 'bush' | 'crown' | 'trunk' | 'pole' | 'drum' | 'post' | 'machine', { m: Matrix4; c?: Color }[]> = { grass: [], pampas: [], flower: [], cosmos: [], sasa: [], fern: [], sunflower: [], bamboo: [], rock: [], blossom: [], bush: [], crown: [], trunk: [], pole: [], drum: [], post: [], machine: [] }
+    const stands: Record<Exclude<Plant, 'hydrangea' | 'tree'> | 'blossom' | 'bush' | 'crown' | 'trunk' | 'pole' | 'drum' | 'post' | 'machine' | 'base', { m: Matrix4; c?: Color }[]> = { grass: [], pampas: [], flower: [], cosmos: [], sasa: [], fern: [], sunflower: [], bamboo: [], rock: [], blossom: [], bush: [], crown: [], trunk: [], pole: [], drum: [], post: [], machine: [], base: [] }
     const upright = (p: Vec3, turn: number, sx: number, sy = sx, sz = sx) => new Matrix4().makeRotationY(turn).scale(new Vector3(sx, sy, sz)).setPosition(...p)
     /** Facing the road, with its back to whatever is behind */
     const facing = (i: number, side: Side, p: Vec3) => {
@@ -381,9 +383,11 @@ export class Roadside {
           const x = Math.min(clear[k]![i]!, w + 0.8) - 0.75
           if (x > (r.kind > 1 ? 1 : 0.15)) {
             const pair = chance(seed, 18) < 0.5 ? 2 : 1
+            const stand = facing(i, side, place(i, side, x, kerb(i)))
+            stands.base.push({ m: stand.clone().multiply(new Matrix4().makeTranslation((pair - 1) * 0.53, 0, 0)).scale(new Vector3(pair * 1.06 + 0.16, 1, 1)) })
             for (let q = 0; q < pair; q++) {
-              const m = facing(i, side, place(i, side, x, kerb(i)))
-              m.multiply(new Matrix4().makeTranslation(q * 1.06, 0, 0))
+              const m = stand.clone()
+              m.multiply(new Matrix4().makeTranslation(q * 1.06, 0.07, 0))
               stands.machine.push({ m, c: new Color(['#f2f4ff', '#d8344a', '#2f6fd0'][Math.floor(chance(seed, 19 + q) * 3)]!) })
             }
           }
@@ -496,6 +500,7 @@ export class Roadside {
     add(g.drum, m.concrete, stands.drum)
     add(g.post, m.white, stands.post)
     add(g.glint, m.glint, stands.post)
+    add(g.base, m.concrete, stands.base)
     add(g.box, m.body, stands.machine)
     add(g.face, m.face, plain(stands.machine))
     const glow = add(g.glow, m.glow, plain(stands.machine))
