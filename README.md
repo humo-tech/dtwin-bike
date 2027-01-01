@@ -40,7 +40,7 @@ Pages はファイルを配るだけなので、サーバーの要る Garmin 連
 | 用途 | 提供元 |
 | --- | --- |
 | ベクトルタイル | [OpenFreeMap](https://openfreemap.org)（OpenStreetMap / OpenMapTiles スキーマ）。スタイルは `app/lib/map.ts` |
-| 地形・標高 | [Mapterhorn](https://mapterhorn.com)（日本は国土地理院の 1 / 5 / 10 m DEM） |
+| 地形・標高 | [Mapterhorn](https://mapterhorn.com)（日本は国土地理院の 1 / 5 / 10 m DEM。細かいデータのない国では 30 m 級で補うので、勾配は大まかになる） |
 | 地名検索 | [Photon](https://photon.komoot.io)（OpenStreetMap のデータ、オープンソース）。公共サーバーは「ごくたまの検索」向けなので、検索ボタンを押したときだけ問い合わせる。入力した言葉と、地図のおおよその場所（約 10 km 単位）を送る。多くの人が使うなら自前で立てる |
 | 経路 | [BRouter](https://brouter.de) の `moped`（車道のみ、自動車専用道は避ける）。つながらなければ `fastbike`、FOSSGIS の OSRM（bike）の順。どちらも公共サーバーなので、多人数に公開するなら自前で立てる |
 

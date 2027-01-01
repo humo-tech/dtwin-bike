@@ -3,6 +3,8 @@ import type { LngLat } from './geo'
 
 const TILE = 512
 const CONCURRENCY = 8
+/** There are heights for everywhere down to this zoom */
+const WORLDWIDE = 12
 const URL_OF = (z: number, x: number, y: number) => `https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`
 
 export const terrarium = (r: number, g: number, b: number) => r * 256 + g + b / 256 - 32768
@@ -13,7 +15,7 @@ function tileAt(z: number, x: number, y: number) {
   const key = `${z}/${x}/${y}`
   let tile = cache.get(key)
   if (!tile) {
-    tile = loadTile(z, x, y)
+    tile = loadTile(z, x, y).then((t) => t ?? coarser(z, x, y))
     cache.set(key, tile)
     tile.catch(() => cache.delete(key))
     if (cache.size > KEEP) cache.delete(cache.keys().next().value!)
@@ -21,9 +23,34 @@ function tileAt(z: number, x: number, y: number) {
   return tile
 }
 
+/** Detail stops at zoom 12 (30 m) in much of the world: there, a tile is a part of the one above it */
+async function coarser(z: number, x: number, y: number): Promise<Float32Array | undefined> {
+  const parent = z > WORLDWIDE ? await tileAt(z - 1, x >> 1, y >> 1) : undefined
+  return parent && quarter(parent, x & 1, y & 1, TILE)
+}
+
+/** One quarter of a tile of heights, drawn out to a whole one */
+export function quarter(parent: Float32Array, right: number, down: number, size: number): Float32Array {
+  const out = new Float32Array(size * size)
+  const spot = (i: number, half: number): [number, number, number] => {
+    const at = Math.max(0, Math.min(size - 1, (half * size + i + 0.5) / 2 - 0.5))
+    const low = Math.min(size - 2, Math.floor(at))
+    return [low, low + 1, at - low]
+  }
+  for (let j = 0; j < size; j++) {
+    const [y0, y1, fy] = spot(j, down)
+    for (let i = 0; i < size; i++) {
+      const [x0, x1, fx] = spot(i, right)
+      out[j * size + i] =
+        (parent[y0 * size + x0]! * (1 - fx) + parent[y0 * size + x1]! * fx) * (1 - fy) + (parent[y1 * size + x0]! * (1 - fx) + parent[y1 * size + x1]! * fx) * fy
+    }
+  }
+  return out
+}
+
 async function loadTile(z: number, x: number, y: number): Promise<Float32Array | undefined> {
   const res = await fetch(URL_OF(z, x, y))
-  if (res.status === 404) return undefined // open sea, or no detail here
+  if (res.status === 404) return undefined // no detail here
   if (!res.ok) throw new Error(`標高タイルを取得できません (${res.status})`)
   // No colour management: the bytes are heights
   const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
