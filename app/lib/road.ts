@@ -349,6 +349,6 @@ export class Road {
     this.unlight()
     for (const st of this.stretches.values()) this.drop(st)
     this.stretches.clear()
-    for (const o of [this.material, ...this.sideMaterials, this.box, this.concrete, this.pole, this.head, this.dark, this.bulb, this.roadside, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
+    for (const o of [this.material.uniforms.uAsphalt!.value, this.material.uniforms.uPaving!.value, this.material, ...this.sideMaterials, this.box, this.concrete, this.pole, this.head, this.dark, this.bulb, this.roadside, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
   }
 }

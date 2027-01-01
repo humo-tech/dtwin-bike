@@ -8,8 +8,12 @@ export const breathe = () => new Promise<void>((done) => setTimeout(done))
 
 export const N = 2 ** Z
 const KEEP = 60
-/** A server that says nothing is asked again */
-export const PATIENCE_MS = 12_000
+const PATIENCE_MS = 8000
+/** Asks a server; one that says nothing is asked once more */
+export const ask = (url: string): Promise<Response> => {
+  const once = () => fetch(url, { signal: AbortSignal.timeout(PATIENCE_MS) })
+  return once().catch(once)
+}
 
 /** The tiles these points are in */
 export const tilesRound = (points: [number, number][]): [number, number][] =>
@@ -20,7 +24,7 @@ const cache = new Map<string, Promise<VectorTile>>()
 
 /** What OpenFreeMap says of its tiles: where they are, and whom to credit */
 export const tileJson = () =>
-  (about ??= fetch('https://tiles.openfreemap.org/planet', { signal: AbortSignal.timeout(PATIENCE_MS) }).then((r) => {
+  (about ??= ask('https://tiles.openfreemap.org/planet').then((r) => {
     if (!r.ok) throw new Error(`地図タイルを取得できません (${r.status})`)
     return r.json()
   }).catch((e) => {
@@ -29,7 +33,7 @@ export const tileJson = () =>
   }))
 
 async function load(z: number, x: number, y: number) {
-  const res = await fetch((await tileJson()).tiles[0]!.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)), { signal: AbortSignal.timeout(PATIENCE_MS) })
+  const res = await ask((await tileJson()).tiles[0]!.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)))
   if (!res.ok) throw new Error(`地図タイルを取得できません (${res.status})`)
   return new VectorTile(new PbfReader(new Uint8Array(await res.arrayBuffer())))
 }

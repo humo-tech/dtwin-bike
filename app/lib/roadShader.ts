@@ -1,5 +1,6 @@
 import { haze } from './haze'
 import { LIGHT_GLSL, lightUniforms } from './light'
+import { ASPHALT_M, asphalt, paving, STONE, STONES, SURFACE_GLSL, surfaceMap } from './surface'
 import { LIGHT_GAP } from './tunnel'
 import { DoubleSide, ShaderMaterial, Vector3 } from 'three'
 
@@ -25,12 +26,14 @@ void main() {
   vNormal2 = normal;
   vec4 p = modelMatrix * vec4(position, 1.0);
   vFromRider = p.xyz;
-  // Far off, MapLibre's ground is coarser than the real one: lift the road clear of it
+  // Far off, the ground is coarser than the real one: lift the road clear of it
   p.y += max(0.0, length(p.xz) - 80.0) * 0.006;
   gl_Position = projectionMatrix * viewMatrix * p;
 }`
 
-const fragmentShader = /* glsl */ `${LIGHT_GLSL}
+const fragmentShader = /* glsl */ `${LIGHT_GLSL}${SURFACE_GLSL}
+uniform sampler2D uAsphalt;
+uniform sampler2D uPaving;
 uniform vec3 uGlance;
 uniform vec3 uFog;
 uniform float uHaze;
@@ -68,6 +71,10 @@ void main() {
   vec3 n = normalize(vNormal2);
   vec3 base;
   vec3 glow = vec3(0.0);
+  vec3 eye = normalize(uCamera - vFromRider);
+  mat3 on = lie(vFromRider, n, vRoad);
+  vec3 flatly = n;
+  float rough = 1.0;
   float outside = 1.0 - smoothstep(1.0, 2.0, vKind.z);
 
   if (vKind.w > 4.5) {
@@ -89,15 +96,25 @@ void main() {
       c.x += 0.5 * mod(floor(c.y), 2.0);
       float tone = hash(floor(c));
       float seam = band(fract(c.x), 0.05, 0.95, px.y / 0.24) * band(fract(c.y), 0.08, 0.92, px.x / 0.12);
+      float stones = step(0.19, x);
+      vec4 map = texture2D(uPaving, vec2(x / ${(STONE[0] * STONES).toFixed(2)}, s / ${(STONE[1] * STONES).toFixed(2)}));
+      n = leaning(on, (map.rg * 2.0 - 1.0) * 1.1 * stones);
+      rough = mix(0.75, map.b, stones);
       base = mix(vec3(0.27, 0.235, 0.29), mix(vec3(0.22, 0.19, 0.25), vec3(0.34, 0.27, 0.30), tone) * (0.6 + 0.4 * seam), near);
       // The yellow line of bumps for those who can't see it
       float guide = band(x, halfW * 0.66 - 0.15, halfW * 0.66 + 0.15, px.x) * step(1.6, halfW);
       vec2 bump = fract(vec2(s, x - halfW * 0.66) / 0.075) - 0.5;
+      float dome = smoothstep(0.42, 0.3, length(bump)) * smoothstep(0.12, 0.3, length(bump)) * near;
+      n = normalize(mix(n, leaning(on, bump.yx * 2.4 * dome), guide));
+      rough = mix(rough, 0.55, guide);
       base = mix(base, vec3(0.72, 0.50, 0.12) * (1.0 - 0.3 * near * smoothstep(0.2, 0.35, length(bump))), guide * 0.9);
       base = mix(base, vec3(0.46, 0.45, 0.54) * (1.0 - 0.4 * (1.0 - band(fract(s / 0.6), 0.02, 0.98, px.y))), 1.0 - smoothstep(0.17, 0.19, x));
     } else {
       // A gutter of concrete lids, then whatever is left before the walls
       float gutter = 1.0 - smoothstep(0.44, 0.46, x);
+      vec4 map = texture2D(uAsphalt, vRoad / ${ASPHALT_M.toFixed(1)});
+      n = leaning(on, (map.rg * 2.0 - 1.0) * mix(0.8, 0.25, gutter));
+      rough = mix(map.b, 0.8, gutter);
       vec3 lid = vec3(0.36, 0.35, 0.42) * (0.8 + 0.3 * hash(vec2(floor(s / 0.5), 3.0))) * (0.55 + 0.45 * band(fract(s / 0.5), 0.03, 0.97, px.y / 0.5));
       float grate = step(fract(s / 10.0), 0.05) * band(x, 0.06, 0.38, px.x) * step(0.5, fract(s / 0.05)) * near;
       lid = mix(lid, vec3(0.03), grate);
@@ -123,8 +140,16 @@ void main() {
     asphalt *= 1.0 + 0.16 * exp(-pow((abs(abs(x) - halfW * 0.5) - 0.75) * 2.4, 2.0));
     vec2 patchCell = floor(vec2(x / 2.2, s / 9.0));
     asphalt *= hash(patchCell + 3.0) > 0.88 ? 0.72 : 1.0;
-    asphalt *= 1.0 + fine * 0.55 * (hash(floor(vRoad * 55.0)) - 0.5);
     vec3 dirt = vec3(0.22, 0.17, 0.17) * (0.65 + 0.7 * noise(vRoad * 1.6)) * (1.0 + fine * 0.5 * (hash(floor(vRoad * 30.0)) - 0.5));
+    // The chippings, and on a larger scale the unevenness of it all
+    vec4 map = texture2D(uAsphalt, vRoad / ${ASPHALT_M.toFixed(1)});
+    vec2 waves = texture2D(uAsphalt, vRoad.yx / 31.0 + 0.3).rg * 2.0 - 1.0;
+    n = leaning(on, ((map.rg * 2.0 - 1.0) * 1.25 + waves * 0.05) * mix(1.3, 1.0, paved));
+    // Polished where the wheels go, sealed with tar in places
+    float track = exp(-pow((abs(abs(x) - halfW * 0.5) - 0.75) * 2.0, 2.0));
+    float sealed = smoothstep(0.52, 0.72, noise(vRoad * vec2(0.55, 0.17) + 7.0));
+    rough = mix(1.0, clamp(map.b - 0.13 * track - 0.2 * sealed, 0.3, 1.0), paved);
+    asphalt *= 0.72 + 0.4 * mix(0.7, map.a, fine);
     base = mix(dirt, asphalt, paved);
 
     float worn = 0.72 + 0.28 * noise(vRoad * vec2(9.0, 4.0));
@@ -144,6 +169,9 @@ void main() {
     float zebra = step(1.5, vMouth.z) * band(gap, 1.2, 4.2, px.y) * band(fract(x / 0.9 + 0.25), 0.0, 0.5, px.x / 0.9) * step(abs(x), halfW - 0.5);
     float paint = max(max(edge, centre * (kind > 2.5 ? 1.0 : dash)), max(stopLine, zebra)) * worn;
     base = mix(base, centre > max(edge, max(stopLine, zebra)) && kind > 2.5 ? yellow : white, paint);
+    // Paint fills the hollows and is smoother
+    n = normalize(mix(n, flatly, paint * 0.55));
+    rough = mix(rough, 0.5, paint);
 
     // Start and finish, in checks
     float ours = step(vKind.w, 0.1);
@@ -166,13 +194,16 @@ void main() {
     glow += uLamp * min(vKind.z, 1.0) * outside * base * vec3(1.0, 0.70, 0.42) * 4.2 * exp(-dot(pool, pool));
 
     // The evening sky, off the asphalt, at a glancing angle
-    vec3 view = normalize(uCamera - vFromRider);
-    float glance = pow(1.0 - clamp(dot(view, n), 0.0, 1.0), 5.0);
-    glow += outside * uGlance * glance * 0.45 * paved * (0.6 + 0.4 * noise(vRoad * vec2(1.2, 0.4)));
+    float glance = pow(1.0 - clamp(dot(eye, normalize(mix(flatly, n, 0.35))), 0.0, 1.0), 5.0);
+    glow += outside * uGlance * glance * paved * (1.15 - rough) * 1.1;
+    // The lamp itself, mirrored in what's smooth of it
+    vec3 lamp = normalize(on * vec3(-halfW + 1.2 - x, -away, 5.4));
+    glow += uLamp * min(vKind.z, 1.0) * outside * vec3(1.0, 0.70, 0.42) * 5.0 * gleam(n, eye, lamp, rough) * smoothstep(${(LAMP_GAP / 2).toFixed(1)}, 3.0, abs(away));
   }
 
-  if (vKind.z < 1.5) shade = sunlit(vFromRider, n);
+  if (vKind.z < 1.5) shade = sunlit(vFromRider, flatly);
   vec3 color = lit(base, n, vec3(0.28, 0.27, 0.44), vec3(0.12, 0.11, 0.18), vec3(0.62, 0.30, 0.24)) + glow;
+  if (rough < 1.0) color += (uSun + vec3(0.62, 0.30, 0.24) * uDusk) * 2.2 * shade * gleam(n, eye, uSunDir, rough);
   // Sodium light, from a row of lamps down each side
   float along = (fract(s / ${LIGHT_GAP.toFixed(1)}) - 0.5) * ${LIGHT_GAP.toFixed(1)};
   vec3 sodium = base * vec3(1.0, 0.56, 0.20) * (1.25 + 1.5 * exp(-along * along * 0.12)) + glow;
@@ -190,5 +221,5 @@ export const roadMaterial = (length: number) =>
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 } },
+    uniforms: { ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 }, uAsphalt: { value: surfaceMap(asphalt(), 2.8) }, uPaving: { value: surfaceMap(paving(), 3) } },
   })

@@ -203,7 +203,8 @@ export function buildTunnel(sections: Section[], mouths: { start: boolean; end: 
       for (let j = 1; j < pa.length; j++) {
         const corners = [[a, pa[j - 1]!], [a, pa[j]!], [b, pb[j]!], [b, pb[j - 1]!]] as const
         faces.quad(
-          corners.map(([c, p]) => c.at(p[0], p[1])),
+          // Down past the floor, or daylight shows through the joint
+          corners.map(([c, p]) => c.at(p[0], p[1] || -0.06)),
           corners.map(([c, p]) => facing(c, p)),
           corners.map(([c, p]) => [p[1], c.s, out ? 0 : Math.sign((pa[j]![0] + pa[j - 1]![0]) / 2)]),
         )
