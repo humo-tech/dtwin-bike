@@ -15,7 +15,7 @@ export interface Climb {
 export type Cue =
   | { kind: 'climb'; lengthM: number; gainM: number; gradePercent: number }
   | { kind: 'top'; gainM: number; nextClimbInKm?: number }
-  | { kind: 'lap'; km: number; lapKm: number; lapSeconds: number }
+  | { kind: 'lap'; km: number; lapKm: number; lapTime: string }
   | { kind: 'last-km' }
   | { kind: 'finish'; km: number; minutes: number; climbM: number; averageWatts: number }
   | { kind: 'power-down' | 'power-up'; watts: number; usualWatts: number }
@@ -68,6 +68,12 @@ export function findClimbs(c: Course): Climb[] {
 
 const RANK: Record<Cue['kind'], number> = { finish: 5, 'last-km': 4, climb: 4, top: 3, lap: 2, 'power-down': 2, 'power-up': 2, 'heart-up': 2, place: 1 }
 export const rank = (c: Cue) => RANK[c.kind]
+
+/** As it's said: 12分5秒, 1時間2分0秒 */
+export function spoken(seconds: number): string {
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+  return `${h ? `${h}時間` : ''}${h || m ? `${m}分` : ''}${s}秒`
+}
 
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length
 
@@ -131,7 +137,7 @@ export class Coach {
       return { kind: 'last-km' }
     }
     // Not a word about the distance just before the last kilometre
-    if (passed && (this.lastKm || this.course.length - m.s > 1200)) return { kind: 'lap', km: laps * LAP_KM, lapKm: LAP_KM, lapSeconds: seconds }
+    if (passed && (this.lastKm || this.course.length - m.s > 1200)) return { kind: 'lap', km: laps * LAP_KM, lapKm: LAP_KM, lapTime: spoken(seconds) }
   }
 
   /** The last half minute against the minutes before it */

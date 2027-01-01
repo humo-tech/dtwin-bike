@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Coach, findClimbs, type Cue } from '../app/lib/coach'
+import { Coach, findClimbs, spoken, type Cue } from '../app/lib/coach'
 import { makeCourse, resample } from '../app/lib/course'
 import { kindOf } from '../app/lib/landmarks'
 
@@ -47,7 +47,8 @@ describe('coach', () => {
     const long = makeCourse(r, r.points.map(() => 0))
     const laps = ride(new Coach(long, false), undefined, undefined, 1590).filter((c) => c.kind === 'lap')
     expect(laps.map((c) => c.t)).toEqual([500, 1000]) // The last km says it better than a third
-    expect(laps[1]).toMatchObject({ km: 10, lapKm: 5, lapSeconds: 500 })
+    expect(laps[1]).toMatchObject({ km: 10, lapKm: 5, lapTime: '8分20秒' })
+    expect([45, 600, 3725].map(spoken)).toEqual(['45秒', '10分0秒', '1時間2分5秒'])
   })
 
   it('notices the power dropping, once', () => {
