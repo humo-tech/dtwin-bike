@@ -30,7 +30,7 @@ describe('coach', () => {
     expect(climb!.grade).toBeGreaterThan(4.5)
   })
 
-  it('warns before the climb, greets the top, counts the km, and calls the last one', () => {
+  it('warns before the climb, greets the top, and calls the last one', () => {
     const cues = ride(new Coach(course, false))
     const at = (kind: Cue['kind']) => cues.filter((c) => c.kind === kind).map((c) => c.t)
     expect(at('climb')).toHaveLength(1)
@@ -39,7 +39,15 @@ describe('coach', () => {
     expect(at('top')).toHaveLength(1)
     expect(at('last-km')).toHaveLength(1)
     expect(at('last-km')[0]).toBeCloseTo(400, -1)
-    expect(at('km')).toEqual([100, 200, 300]) // The last km says it better than a fourth
+    expect(at('lap')).toEqual([])
+  })
+
+  it('gives the time of every five km', () => {
+    const r = resample([[139, 35], [139 + 16_000 / (111_195 * Math.cos((35 * Math.PI) / 180)), 35]])
+    const long = makeCourse(r, r.points.map(() => 0))
+    const laps = ride(new Coach(long, false), undefined, undefined, 1590).filter((c) => c.kind === 'lap')
+    expect(laps.map((c) => c.t)).toEqual([500, 1000]) // The last km says it better than a third
+    expect(laps[1]).toMatchObject({ km: 10, lapKm: 5, lapSeconds: 500 })
   })
 
   it('notices the power dropping, once', () => {

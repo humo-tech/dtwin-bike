@@ -15,7 +15,7 @@ export interface Climb {
 export type Cue =
   | { kind: 'climb'; lengthM: number; gainM: number; gradePercent: number }
   | { kind: 'top'; gainM: number; nextClimbInKm?: number }
-  | { kind: 'km'; km: number; lastKmSeconds: number }
+  | { kind: 'lap'; km: number; lapKm: number; lapSeconds: number }
   | { kind: 'last-km' }
   | { kind: 'finish'; km: number; minutes: number; climbM: number; averageWatts: number }
   | { kind: 'power-down' | 'power-up'; watts: number; usualWatts: number }
@@ -34,6 +34,8 @@ export interface Moment {
   hr?: number
 }
 
+/** A word on the time every so many km */
+const LAP_KM = 5
 const LEVEL = 1
 const STEEP = 3
 /** Shorter dips than this don't end a climb */
@@ -64,7 +66,7 @@ export function findClimbs(c: Course): Climb[] {
   return climbs
 }
 
-const RANK: Record<Cue['kind'], number> = { finish: 5, 'last-km': 4, climb: 4, top: 3, km: 2, 'power-down': 2, 'power-up': 2, 'heart-up': 2, place: 1 }
+const RANK: Record<Cue['kind'], number> = { finish: 5, 'last-km': 4, climb: 4, top: 3, lap: 2, 'power-down': 2, 'power-up': 2, 'heart-up': 2, place: 1 }
 export const rank = (c: Cue) => RANK[c.kind]
 
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length
@@ -75,8 +77,8 @@ export class Coach {
   private ahead = new Set<Climb>()
   private topped = new Set<Climb>()
   private seen = new Set<string>()
-  private km = 0
-  private kmAt = 0
+  private laps = 0
+  private lapAt = 0
   private lastKm = false
   private powers: number[] = []
   private hearts: number[] = []
@@ -117,19 +119,19 @@ export class Coach {
   }
 
   private distance(m: Moment): Cue | undefined {
-    const km = Math.floor(m.odo / 1000)
-    const passed = km > this.km
-    const seconds = Math.round(m.time - this.kmAt)
+    const laps = Math.floor(m.odo / 1000 / LAP_KM)
+    const passed = laps > this.laps
+    const seconds = Math.round(m.time - this.lapAt)
     if (passed) {
-      this.km = km
-      this.kmAt = m.time
+      this.laps = laps
+      this.lapAt = m.time
     }
     if (!this.lastKm && this.course.length - m.s <= 1000) {
       this.lastKm = true
       return { kind: 'last-km' }
     }
     // Not a word about the distance just before the last kilometre
-    if (passed && (this.lastKm || this.course.length - m.s > 1200)) return { kind: 'km', km, lastKmSeconds: seconds }
+    if (passed && (this.lastKm || this.course.length - m.s > 1200)) return { kind: 'lap', km: laps * LAP_KM, lapKm: LAP_KM, lapSeconds: seconds }
   }
 
   /** The last half minute against the minutes before it */
