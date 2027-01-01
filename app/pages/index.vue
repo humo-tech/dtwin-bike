@@ -9,6 +9,7 @@ import { findLoop } from '~/lib/loop'
 import { courseBounds, createMap, maplibregl, showCourse, showSearch } from '~/lib/map'
 import { laidOnRoads } from '~/lib/matching'
 import { isOutline, missed, MOST, readPoints, thinned, withoutSpurs } from '~/lib/outline'
+import { findPlaces, type Place } from '~/lib/places'
 import { findRoad, findRoute } from '~/lib/routing'
 import { shelf, UNDO_MS } from '~/lib/shelf'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
@@ -36,6 +37,7 @@ const { items: savedRides, gone: goneRides } = rideList
 const outline = reactive({ open: false, text: '' })
 /** The waypoints came from elsewhere and are only roughly where they should be */
 let rough = false
+const places = reactive({ text: '', asked: '', busy: false, error: '', list: [] as Place[] })
 const loop = reactive({ open: false, km: 50 })
 const garmin = reactive({ configured: false, open: false, list: [] as { id: number; name: string; date: string; metres?: number }[] })
 
@@ -43,6 +45,8 @@ let map: maplibregl.Map | undefined
 let markers: maplibregl.Marker[] = []
 let cursor: maplibregl.Marker | undefined
 let work: AbortController | undefined
+let asking: AbortController | undefined
+let pin: maplibregl.Marker | undefined
 
 const km = (m: number) => (m / 1000).toFixed(1)
 
@@ -127,6 +131,36 @@ function edit(points: LngLat[], fit = false) {
     if (!onRoads) notice.value = '車道だけではつながらなかったので、自転車向けの経路にしました。歩道や細い道を通ることがあります。経由点を車道の上に動かすと直ることがあります。'
     else if (astray.length) notice.value = `${astray.map((i) => (i ? i : 'S')).join('・')} の点は近くに車道がなく、離れた所を通っています。遠回りになっていたら、点を道の上に動かすか、右クリックで消してください。`
   })
+}
+
+async function search() {
+  const text = places.text.trim()
+  if (!text || places.busy) return
+  const mine = (asking = new AbortController())
+  Object.assign(places, { busy: true, error: '', list: [], asked: '' })
+  try {
+    const { lng, lat } = map!.getCenter()
+    places.list = await findPlaces(text, [lng, lat], mine.signal)
+    places.asked = text
+    if (places.list[0]) goTo(places.list[0])
+  } catch (e) {
+    if (!mine.signal.aborted) places.error = e instanceof TypeError ? '検索サービスにつながりません' : (e as Error).message
+  } finally {
+    places.busy = false
+  }
+}
+
+function goTo(p: Place) {
+  pin?.remove()
+  pin = new maplibregl.Marker({ color: '#ffb454' }).setLngLat(p.at).addTo(map!)
+  if (p.extent) map!.fitBounds(p.extent, { padding: 60, maxZoom: 15, pitch: map!.getPitch(), bearing: map!.getBearing(), duration: 1200 })
+  else map!.flyTo({ center: p.at, zoom: 15, duration: 1200 })
+}
+
+function endSearch() {
+  pin?.remove()
+  pin = undefined
+  Object.assign(places, { text: '', asked: '', error: '', list: [] })
 }
 
 function reset() {
@@ -366,6 +400,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   work?.abort()
+  asking?.abort()
   map?.remove()
   map = undefined
 })
@@ -378,6 +413,23 @@ onBeforeUnmount(() => {
     <aside class="panel side">
       <h1>dtwin bike</h1>
       <p class="muted">地図をクリックして経由点を置くと、実際の道でつなぎます。</p>
+
+      <form class="row search" role="search" @submit.prevent="search">
+        <input v-model="places.text" type="text" placeholder="地名・駅・峠を探す" aria-label="地名を検索" required />
+        <button :disabled="places.busy">{{ places.busy ? '検索中…' : '検索' }}</button>
+      </form>
+      <p v-if="places.error" class="error" role="alert">{{ places.error }}</p>
+      <div v-if="places.asked" class="box">
+        <p v-if="!places.list.length" class="muted" role="status">「{{ places.asked }}」は見つかりません</p>
+        <div v-for="(p, i) in places.list" :key="i" class="line">
+          <button class="item" @click="goTo(p)">{{ p.name }}<small class="muted">{{ p.where }}</small></button>
+          <button :aria-label="`${p.name} を経由点に追加`" @click="edit([...waypoints, p.at])">＋経由点</button>
+        </div>
+        <div class="row">
+          <button @click="endSearch">閉じる</button>
+          <small class="muted">検索: <a href="https://photon.komoot.io" target="_blank" rel="noopener">Photon</a>（OpenStreetMap）</small>
+        </div>
+      </div>
 
       <div class="row">
         <button :disabled="!waypoints.length" @click="edit(waypoints.slice(0, -1))">戻す</button>
@@ -479,6 +531,10 @@ p { margin: 0; }
 .busy i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgb(53 240 216 / 25%); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { rotate: 360deg; } }
 textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: 13px/1.5 ui-monospace, monospace; }
+.search { flex-wrap: nowrap; }
+.search input { flex: 1; min-width: 0; }
+.search button { flex: none; }
+.box .line { margin: 0; }
 .brought { display: grid; gap: 6px; justify-items: start; }
 .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; max-height: 300px; overflow: auto; }
 .line { display: flex; gap: 6px; margin-bottom: 6px; }
