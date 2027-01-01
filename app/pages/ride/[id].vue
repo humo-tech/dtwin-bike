@@ -16,6 +16,7 @@ import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 import { buildStage, type Stage } from '~/lib/stage'
 import { lightAt } from '~/lib/sun'
+import { MEASURES, Trace } from '~/lib/trace'
 import { Voice } from '~/lib/voice'
 import { felt, FORCES, QUARTERS, windAt, type Wind } from '~/lib/wind'
 import { coachLine, type Keys } from '#shared/coachLine'
@@ -27,6 +28,8 @@ const STALE_MS = 3000
 const FOV = 36.87
 /** Until the trainer has taken up a new slope, in seconds: it's told that much ahead */
 const TRAINER_LAG = 1
+/** How long each measure is drawn over the profile */
+const SHOWN_MS = 20_000
 const CAMERAS = {
   chase: { label: '追走', back: 15, up: 5, ahead: 11 },
   drone: { label: 'ドローン', back: 90, up: 55, ahead: 25 },
@@ -67,6 +70,25 @@ const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coa
 /** 1 at the usual 70% */
 const rush = computed(() => settings.thrill / 70)
 const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: undefined as number | undefined, speed: 0, grade: 0, s: 0, odo: 0, time: 0, lap: 1, wind: 0, windTurn: 0 })
+
+/** What's drawn over the profile: each measure there is, in turn */
+const drawn = shallowRef<{ label: string; color: string; points: [number, number][]; text: string }>()
+let trace: Trace | undefined
+let turn = 0
+function draw() {
+  const there = MEASURES.flatMap((m) => {
+    const line = trace?.line(m.key)
+    return line ? [{ ...m, ...line }] : []
+  })
+  const m = there[turn % there.length]
+  if (!m) return void (drawn.value = undefined)
+  const [from, span] = [(m.lo + m.hi) / 2, Math.max(m.span, m.hi - m.lo)]
+  drawn.value = { label: m.label, color: m.color, points: m.points.map(([x, v]) => [x, (v - from) / span + 0.5]), text: `${m.lo.toFixed(0)}〜${m.hi.toFixed(0)} ${m.unit}` }
+}
+const turning = setInterval(() => {
+  turn++
+  draw()
+}, SHOWN_MS)
 
 let stage: Stage | undefined
 let trainer: Trainer | undefined
@@ -327,6 +349,7 @@ function start(c: Course, stage: Stage, calm: boolean) {
           if (isLoop.value) {
             s -= c.length
             hud.lap++
+            trace?.clear()
           } else {
             s = c.length
             v = 0
@@ -342,6 +365,8 @@ function start(c: Course, stage: Stage, calm: boolean) {
         if (cadence !== undefined) sample.cadence = cadence
         if (heart && now - heart.at < 5000) sample.hr = heart.bpm
         record.samples.push(sample)
+        trace!.add(s, { power, speed: v * 3.6, hr: sample.hr })
+        draw()
         listen(c, s)
       }
       if (now - savedAt > AUTOSAVE_MS) {
@@ -493,6 +518,7 @@ onMounted(async () => {
   }
   route.value = found
   const c = found.course
+  trace = new Trace(c.length)
   ready = true
   air()
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -518,6 +544,7 @@ const onVisible = () => {
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame)
   clearInterval(minute)
+  clearInterval(turning)
   voice?.close()
   window.removeEventListener('keydown', onKey)
   document.removeEventListener('visibilitychange', onVisible)
@@ -637,7 +664,7 @@ onBeforeUnmount(() => {
 
       <p v-if="line" class="panel line" aria-live="polite">{{ line }}</p>
 
-      <div class="panel bottom"><ElevationProfile :course="course" :at="hud.s" /></div>
+      <div class="panel bottom"><ElevationProfile :course="course" :at="hud.s" :trace="drawn" /></div>
 
       <div v-if="done" class="panel center">
         <h2>おつかれさまでした</h2>

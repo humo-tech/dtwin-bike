@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// Height along the route, filled by slope; hover for the numbers
+// Height along the route, filled by slope; hover for the numbers. Over it, on the ride, something that was measured
 import { GRADE_BANDS, gradeRuns, valueAt, type Course } from '~/lib/course'
 
-const props = defineProps<{ course: Course; at?: number; legend?: boolean }>()
+const props = defineProps<{ course: Course; at?: number; legend?: boolean; trace?: { label: string; color: string; points: [number, number][]; text: string } }>()
 const emit = defineEmits<{ hover: [metres: number | undefined] }>()
 
 const W = 1000
@@ -38,6 +38,8 @@ const shape = computed(() => {
   }
 })
 
+const measured = computed(() => props.trace?.points.map(([x, y], i) => `${i ? 'L' : 'M'}${(x * W).toFixed(1)},${(H - 10 - y * (H - 20)).toFixed(1)}`).join(''))
+
 const hover = ref<number>()
 function move(ev: PointerEvent) {
   const box = (ev.currentTarget as Element).getBoundingClientRect()
@@ -63,9 +65,16 @@ const tip = computed(() => {
         <path :d="shape.line" fill="none" stroke="#fff" stroke-width="1.5" vector-effect="non-scaling-stroke" />
         <rect v-if="at !== undefined" :width="xOf(at)" :height="H" fill="#0b0e20" fill-opacity="0.55" />
       </svg>
+      <Transition name="trace">
+        <svg v-if="trace" :key="trace.label" class="over" :viewBox="`0 0 ${W} ${H}`" preserveAspectRatio="none" aria-hidden="true">
+          <path :d="measured" class="casing" />
+          <path :d="measured" :stroke="trace.color" />
+        </svg>
+      </Transition>
       <i v-if="at !== undefined" class="now" :style="{ left: `${(at / course.length) * 100}%` }" />
       <i v-if="hover !== undefined" class="cross" :style="{ left: `${(hover / course.length) * 100}%` }" />
       <span v-if="tip" class="tip" :style="{ left: `${Math.max(14, Math.min(86, (hover! / course.length) * 100))}%` }">{{ tip }}</span>
+      <span v-if="trace" class="name"><i :style="{ background: trace.color }" />{{ trace.label }}<small>{{ trace.text }}</small></span>
       <span class="hi">{{ range.hi.toFixed(0) }} m</span>
       <span class="lo">{{ range.lo.toFixed(0) }} m</span>
     </div>
@@ -83,6 +92,14 @@ svg { width: 100%; height: 100%; display: block; border-radius: 8px; }
 .cross { width: 1px; opacity: 0.6; }
 .tip { position: absolute; top: -30px; transform: translateX(-50%); white-space: nowrap; background: #0b0e20; border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-size: 12px; pointer-events: none; }
 .hi, .lo { position: absolute; left: 6px; font-size: 11px; color: var(--ink-2); text-shadow: 0 0 4px #000; pointer-events: none; }
+.over { position: absolute; inset: 0; pointer-events: none; }
+.over path { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.over .casing { stroke: #0b0e20; stroke-width: 5; stroke-opacity: 0.7; }
+.trace-enter-active, .trace-leave-active { transition: opacity 0.8s; }
+.trace-enter-from, .trace-leave-to { opacity: 0; }
+.name { position: absolute; top: 2px; right: 6px; display: flex; gap: 6px; align-items: center; padding: 0 8px; border-radius: 6px; background: rgb(11 14 32 / 72%); font-size: 12px; font-weight: 600; pointer-events: none; }
+.name i { width: 14px; height: 3px; border-radius: 2px; }
+.name small { color: var(--ink-2); font-weight: 400; font-variant-numeric: tabular-nums; }
 .hi { top: 2px; }
 .lo { bottom: 4px; }
 figcaption { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 11px; color: var(--ink-2); }
