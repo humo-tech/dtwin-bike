@@ -87,3 +87,11 @@ it('does not ask again once the line is gone', async () => {
   await expect(subscribe(c)).rejects.toThrow('gone')
   expect(asked).toBe(1)
 })
+
+it('tells owners of Rally pedals about their setting, when the readings are refused', () => {
+  const refused = new GattError('測定値の受信', UNKNOWN, 'Rallyx10').message
+  expect(refused).toContain('Allow Open Connections')
+  expect(refused).not.toContain('登録を削除')
+  expect(new GattError('接続', UNKNOWN, 'Rallyx10').message).not.toContain('Open')
+  expect(new GattError('測定値の受信', UNKNOWN, 'Other').message).not.toContain('Open')
+})

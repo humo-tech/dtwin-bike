@@ -38,12 +38,16 @@ export type Step = '接続' | '機能の確認' | '測定値の受信' | '負荷
 
 const ADVICE = 'ほかのアプリ・サイクルコンピューター・時計とつながっていたら切り、クランクを数回まわして起こしてから、もう一度お試しください'
 const PAIRING = '。ペアリングの確認が出たら許可してください。パソコンの Bluetooth 設定にこの機器が残っていれば、登録を削除すると直ることがあります'
+/** Garmin's Rally 110/210 pedals take only secure pairing until told otherwise. They refuse the readings and
+ * hang up, and Chrome has no more to say about it than about anything else. The menu is the English manual's */
+const RALLY = 'Rally ペダルは、初期設定では安全な接続しか受け付けません。Garmin Connect アプリでペダルを開き、接続タイプ（Connection Type）を「オープン接続を許可」（Allow Open Connections）にしてから、もう一度お試しください'
 
 /** Says where it failed, and what to try */
 export class GattError extends Error {
   constructor(readonly step: Step, override readonly cause: unknown, about = '') {
     const why = cause instanceof Error ? cause.message : String(cause)
-    super((cause as Error)?.name === 'NotFoundError' ? `この機器には必要な機能がありません（${step}: ${why}）` : `「${step}」で失敗しました。${ADVICE}${step === '測定値の受信' ? PAIRING : ''}（${[why, about].filter(Boolean).join(' / ')}）`)
+    const advice = step !== '測定値の受信' ? ADVICE : /rally/i.test(about) ? RALLY : ADVICE + PAIRING
+    super((cause as Error)?.name === 'NotFoundError' ? `この機器には必要な機能がありません（${step}: ${why}）` : `「${step}」で失敗しました。${advice}（${[why, about].filter(Boolean).join(' / ')}）`)
     this.name = 'GattError'
   }
 }
