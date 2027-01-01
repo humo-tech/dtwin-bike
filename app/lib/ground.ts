@@ -163,8 +163,8 @@ export class Ground {
       const parts = p.z < FINE && this.away(p) < SPLIT ? [0, 1, 2, 3].map((i) => this.piece(p.z + 1, p.x * 2 + (i & 1), p.y * 2 + (i >> 1))) : []
       const there = parts.map(visit)
       const split = parts.length > 0 && there.every(Boolean)
-      // What's below it is hidden until all four are there
-      if (!split) for (const q of parts) this.hide(q)
+      // What's below it is hidden until all four are there; if this one is late itself, they're better than nothing
+      if (!split && p.mesh) for (const q of parts) this.hide(q)
       if (p.mesh) p.mesh.visible = !split
       return !!p.mesh || split
     }
