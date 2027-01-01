@@ -20,6 +20,7 @@ const undoTime = `${UNDO_MS}ms`
 const VIEW_KEY = 'dtwin-bike:view'
 
 const el = ref<HTMLDivElement>()
+const scale = ref<HTMLDivElement>()
 const waypoints = shallowRef<LngLat[]>([])
 const course = shallowRef<Course>()
 const name = ref('')
@@ -428,8 +429,8 @@ onMounted(async () => {
   map = createMap(el.value!, view)
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
   map.addControl(new maplibregl.GeolocateControl({}), 'top-right')
-  // The panels cover the other corners
-  map.addControl(new maplibregl.ScaleControl({ maxWidth: 110 }), 'top-right')
+  // Out of the map's corners, which the panels cover: just over the profile, wherever that ends
+  scale.value!.append(new maplibregl.ScaleControl({ maxWidth: 160 }).onAdd(map))
   map.on('click', (ev) => edit([...waypoints.value, [ev.lngLat.lng, ev.lngLat.lat]]))
   map.on('moveend', () => {
     const { lng, lat } = map!.getCenter()
@@ -553,19 +554,22 @@ onBeforeUnmount(() => {
       </section>
     </aside>
 
-    <section v-if="course" class="panel bottom">
-      <div class="row head">
-        <label class="called">名前 <input v-model="name" type="text" :placeholder="`ルート ${km(course.length)} km`" @change="renamePlanned" @keydown.enter="($event.target as HTMLInputElement).blur()" /></label>
-        <strong>{{ km(course.length) }} km</strong>
-        <strong>↑ {{ course.climb.toFixed(0) }} m</strong>
-        <span class="muted">最大 {{ Math.max(...course.grade).toFixed(1) }}%</span>
-        <span class="grow" />
-        <button @click="download(`${name || 'route'}.gpx`, writeGpx(name || 'route', course), 'application/gpx+xml')">GPX</button>
-        <button :disabled="!!busy" @click="saveNow">{{ justSaved ? '保存しました' : '保存' }}</button>
-        <button class="primary" :disabled="!!busy" @click="ride">走る ▶</button>
-      </div>
-      <ElevationProfile :course="course" legend @hover="hoverAt" />
-    </section>
+    <div class="foot">
+      <div ref="scale" class="scale" />
+      <section v-if="course" class="panel bottom">
+        <div class="row head">
+          <label class="called">名前 <input v-model="name" type="text" :placeholder="`ルート ${km(course.length)} km`" @change="renamePlanned" @keydown.enter="($event.target as HTMLInputElement).blur()" /></label>
+          <strong>{{ km(course.length) }} km</strong>
+          <strong>↑ {{ course.climb.toFixed(0) }} m</strong>
+          <span class="muted">最大 {{ Math.max(...course.grade).toFixed(1) }}%</span>
+          <span class="grow" />
+          <button @click="download(`${name || 'route'}.gpx`, writeGpx(name || 'route', course), 'application/gpx+xml')">GPX</button>
+          <button :disabled="!!busy" @click="saveNow">{{ justSaved ? '保存しました' : '保存' }}</button>
+          <button class="primary" :disabled="!!busy" @click="ride">走る ▶</button>
+        </div>
+        <ElevationProfile :course="course" legend @hover="hoverAt" />
+      </section>
+    </div>
   </main>
 </template>
 
@@ -607,7 +611,10 @@ textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; 
 .item { flex: 1; text-align: left; min-width: 0; overflow-wrap: anywhere; }
 .item small { display: block; }
 .item[aria-pressed='true'] { border-color: var(--accent); }
-.bottom { position: absolute; left: 350px; right: 14px; bottom: 34px; padding: 12px 16px; --profile-h: 80px; }
+.foot { position: absolute; left: 350px; right: 14px; bottom: 34px; display: grid; gap: 10px; pointer-events: none; }
+.bottom { padding: 12px 16px; pointer-events: auto; --profile-h: 80px; }
+.scale { justify-self: start; padding: 5px 8px 7px; border-radius: 8px; background: rgb(11 14 32 / 72%); }
+.scale :deep(.maplibregl-ctrl-scale) { background: none !important; border-width: 0 2px 2px; border-style: solid; font-size: 13px !important; }
 .head { margin-bottom: 10px; }
 .grow { flex: 1; }
 .called { color: var(--ink-2); font-size: 12px; }
@@ -615,7 +622,7 @@ textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; 
 .naming input { width: 100%; box-sizing: border-box; }
 @media (max-width: 800px) {
   .side { width: auto; right: 60px; max-height: 45%; }
-  .bottom { left: 14px; }
+  .foot { left: 14px; }
 }
 </style>
 
