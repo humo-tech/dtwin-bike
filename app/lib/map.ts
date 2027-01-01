@@ -200,8 +200,8 @@ export function createMap(container: HTMLElement, options: Partial<maplibregl.Ma
   })
 }
 
-/** Of the course's edges: yellow, which neither the map nor the slopes have */
-export const EDGE = '#f7f032'
+/** Of the course's edges, which no slope has. Shores are much like it, so it's broad, and glows */
+export const EDGE = '#35f0d8'
 
 /** Draws the course, coloured by slope, between bright edges; undefined clears it */
 export function showCourse(map: maplibregl.Map, course: Course | undefined) {
@@ -224,10 +224,11 @@ export function showCourse(map: maplibregl.Map, course: Course | undefined) {
   // A double line: a level stretch is as pale as the roads, but nothing else on the map has edges of this colour
   const line = (id: string, color: string | ExpressionSpecification, widths: number[], more: object = {}) =>
     map.addLayer({ id, type: 'line', source: 'course', layout, paint: { 'line-color': color, 'line-width': byZoom(...widths), ...more } }, 'buildings')
-  line('course-glow', '#070a1c', [8, 14, 14, 26, 19, 120], { 'line-blur': byZoom(8, 5, 14, 9, 19, 50), 'line-opacity': 0.85 })
-  line('course-edge', EDGE, [8, 7.5, 14, 14, 19, 46])
-  line('course-gap', '#0b0e20', [8, 4.6, 14, 9, 19, 34])
-  line('course-line', ['get', 'color'], [8, 3, 14, 5.5, 19, 24])
+  line('course-glow', EDGE, [8, 26, 14, 54, 19, 170], { 'line-blur': byZoom(8, 20, 14, 42, 19, 120), 'line-opacity': 0.75 })
+  line('course-rim', '#070a1c', [8, 13, 14, 25, 19, 72])
+  line('course-edge', EDGE, [8, 10.5, 14, 21, 19, 62])
+  line('course-gap', '#070a1c', [8, 6.5, 14, 12.5, 19, 42])
+  line('course-line', ['get', 'color'], [8, 4.5, 14, 8.5, 19, 30])
 }
 
 /** While a route is being looked for: lights run from point to point. Returns its stop. */

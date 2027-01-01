@@ -43,7 +43,7 @@ onMounted(() => {
   map.once('load', () => {
     showCourse(map!, props.course)
     // Too small for slopes and edges: one bright line
-    map!.setPaintProperty('course-edge', 'line-color', '#0b0e20')
+    for (const id of ['course-glow', 'course-rim', 'course-edge']) map!.setLayoutProperty(id, 'visibility', 'none')
     map!.setPaintProperty('course-line', 'line-color', EDGE)
   })
 })
