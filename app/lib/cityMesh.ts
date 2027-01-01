@@ -3,6 +3,7 @@
 import earcut from 'earcut'
 
 export type Pt = [x: number, z: number]
+export type V3 = [number, number, number]
 export interface Footprint {
   /** Outer ring clockwise seen from above (as MVT has it), holes the other way; none closed */
   rings: Pt[][]
@@ -27,7 +28,7 @@ export const ringArea = (r: Pt[]) => {
 }
 
 /** Without the points that sit on a straight edge */
-function corners(r: Pt[]): Pt[] {
+export function corners(r: Pt[]): Pt[] {
   return r.filter((p, i) => {
     const a = r.at(i - 1)!
     const b = r[(i + 1) % r.length]!
@@ -43,7 +44,34 @@ const convex = (r: Pt[]) =>
     return (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]) > 0
   })
 
+/** A house, a block or a tower */
+export const kindOf = (f: Footprint): number => (f.height < 10.5 && Math.abs(ringArea(f.rings[0]!)) < 260 && f.base === 0 ? HOUSE : f.height >= 45 ? TOWER : BLOCK)
+
+/** Whether a roof can slope, and where it ends: a little past the walls. `c` are the corners */
+export function eaves(f: Footprint, c: Pt[]): Pt[] | undefined {
+  const outer = f.rings[0]!
+  if (kindOf(f) !== HOUSE || f.rings.length > 1 || c.length < 4 || !convex(c)) return
+  if (f.isCut && outer.some((a, i) => f.isCut!(a, outer[(i + 1) % outer.length]!))) return
+  const mid = middle(c)
+  return c.map((p): Pt => {
+    const l = Math.hypot(p[0] - mid[0], p[1] - mid[1]) || 1
+    return [p[0] + ((p[0] - mid[0]) / l) * 0.55, p[1] + ((p[1] - mid[1]) / l) * 0.55]
+  })
+}
+const middle = (c: Pt[]): Pt => [c.reduce((s, p) => s + p[0], 0) / c.length, c.reduce((s, p) => s + p[1], 0) / c.length]
+
+const within = (r: Pt[], [x, z]: Pt) => {
+  let hit = false
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [a, b] = [r[i]!, r[j]!]
+    if (a[1] > z !== b[1] > z && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) hit = !hit
+  }
+  return hit
+}
+
 export class CityMesh {
+  /** How far the walls go up past a flat roof */
+  static readonly PARAPET = 0.9
   position: number[] = []
   normal: number[] = []
   wall: number[] = []
@@ -65,6 +93,10 @@ export class CityMesh {
       this.wall.push(...uv[i]!)
       this.info.push(...info)
     }
+  }
+
+  quad(p: V3[], uv: Pt[], info: [number, number, number, number], n: V3) {
+    for (const t of [[0, 1, 2], [0, 2, 3]]) this.tri(t.map((i) => p[i]!), t.map((i) => uv[i]!), info, n)
   }
 
   private wallQuad(a: Pt, b: Pt, y0: number, y1: number, ground: number, height: number, seed: number, style: number) {
@@ -124,28 +156,23 @@ export class CityMesh {
     const outer = f.rings[0]!
     const area = Math.abs(ringArea(outer))
     if (outer.length < 3 || area < 4) return
-    const house = f.height < 10.5 && area < 260 && f.base === 0
-    const style = house ? HOUSE : f.height >= 45 ? TOWER : BLOCK
+    const style = kindOf(f)
+    const house = style === HOUSE
+    const c = corners(outer)
+    const e = eaves(f, c)
     const top = f.ground + f.height
     const bottom = f.base > 0 ? f.ground + f.base : Math.min(f.low, f.ground) - 3
     for (const r of f.rings) {
       const c = corners(r)
       c.forEach((a, i) => {
         const b = c[(i + 1) % c.length]!
-        if (!f.isCut?.(a, b)) this.wallQuad(a, b, bottom, top, f.ground, f.height, f.seed, style)
+        if (!f.isCut?.(a, b)) this.wallQuad(a, b, bottom, e || f.height <= 3 ? top : top + CityMesh.PARAPET, f.ground, f.height, f.seed, style)
       })
     }
 
-    const c = corners(outer)
-    const mid: Pt = [c.reduce((s, p) => s + p[0], 0) / c.length, c.reduce((s, p) => s + p[1], 0) / c.length]
-    const simple = f.rings.length === 1 && c.length >= 4 && convex(c)
-    if (house && simple && !outer.some((a, i) => f.isCut?.(a, outer[(i + 1) % outer.length]!))) {
+    const mid = middle(c)
+    if (e) {
       const side = (i: number) => Math.hypot(c[(i + 1) % c.length]![0] - c[i]![0], c[(i + 1) % c.length]![1] - c[i]![1])
-      // Eaves reach a little past the walls
-      const e = c.map((p): Pt => {
-        const l = Math.hypot(p[0] - mid[0], p[1] - mid[1]) || 1
-        return [p[0] + ((p[0] - mid[0]) / l) * 0.55, p[1] + ((p[1] - mid[1]) / l) * 0.55]
-      })
       if (c.length === 4) {
         const k = side(0) + side(2) >= side(1) + side(3) ? 0 : 1 // the long sides are k and k + 2
         const p = [0, 1, 2, 3].map((i) => e[(i + k) % 4]!) as [Pt, Pt, Pt, Pt]
@@ -167,8 +194,18 @@ export class CityMesh {
     }
 
     this.flat(f.rings, top, f.seed, ROOF)
-    // Something on the roof: a plant room or a water tank
-    if (!house && simple && area > 90) this.box(mid[0], mid[1], top, Math.min(3.5, Math.sqrt(area) * 0.14), 2.6, f.seed, ROOF)
+    // Something on the roof: the stairs' way out, a water tank, machines
+    if (!house && area > 90 && within(outer, mid)) {
+      const size = Math.min(3.5, Math.sqrt(area) * 0.14)
+      this.box(mid[0], mid[1], top, size, 2.4 + f.seed * 0.9, f.seed, ROOF)
+      const way = Math.floor(f.seed * 7919)
+      for (const [k, half, h] of [[way, size * 0.55, 1.7], [way + 2, size * 0.4, 1.3]] as const) {
+        const to = c[k % c.length]!
+        const at: Pt = [mid[0] + (to[0] - mid[0]) * 0.55, mid[1] + (to[1] - mid[1]) * 0.55]
+        const clear = [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([x, z]) => within(outer, [at[0] + x! * half, at[1] + z! * half]))
+        if (clear && (k === way || area > 220)) this.box(at[0], at[1], top, half, h, f.seed, ROOF)
+      }
+    }
     // Red lights on whatever aircraft should miss (in Japan, from 60 m)
     if (f.height >= 60) {
       const step = Math.max(1, Math.floor(c.length / 4))

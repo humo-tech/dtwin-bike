@@ -1,6 +1,7 @@
 // The buildings round the rider, straight from the vector tiles: every one near by, and beyond
 // that only what stands out on the skyline
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh } from 'three'
+import { dress } from './facade'
 import { CityMesh, ringArea, type Footprint, type Pt } from './cityMesh'
 import { cityMaterial, dressed, paintSigns } from './cityShader'
 import { CASTERS } from './light'
@@ -25,6 +26,7 @@ const mercator = ([lng, lat]: LngLat): [number, number] => [(lng + 180) / 360, (
 const latOf = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI
 /** Metres a unit of Mercator spans at this y */
 const metresAt = (y: number) => EQUATOR * Math.cos((latOf(y) * Math.PI) / 180)
+const snap = (p: Pt, size: number): Pt => p.map((v) => (Math.abs(v) < 0.01 ? 0 : Math.abs(v - size) < 0.01 ? size : v)) as Pt
 const pause = () => new Promise((r) => setTimeout(r))
 
 interface Tile {
@@ -36,6 +38,24 @@ interface Tile {
   dropped?: boolean
   /** Its buildings' outlines, 0..1 across the tile, once it's known */
   outlines?: Pt[][]
+  /** What stands there, in metres from its corner, and about where */
+  built?: { f: Footprint; at: Pt; reach: number }[]
+}
+
+/** Within this the buildings have what stands out from their walls, and it's done again after so many metres */
+const DRESSED = 130
+const AGAIN = 30
+
+/** Whether an edge lies on the edge of a tile of this size. Made out here, or it would keep all of the tile's numbers with it */
+const along = (size: number) => (p: Pt, q: Pt) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a] === size))
+
+function geometryOf(city: CityMesh): BufferGeometry {
+  const g = new BufferGeometry()
+  g.setAttribute('position', new Float32BufferAttribute(city.position, 3))
+  g.setAttribute('normal', new Float32BufferAttribute(city.normal, 3))
+  g.setAttribute('aWall', new Float32BufferAttribute(city.wall, 2))
+  g.setAttribute('aInfo', new Float32BufferAttribute(city.info, 4))
+  return g
 }
 
 export class City {
@@ -45,6 +65,12 @@ export class City {
   /** Whose language the signs are in */
   private country?: string | null
   private queue: Promise<void> = Promise.resolve()
+  /** What stands out from the walls near by, round this spot (Mercator) */
+  private near?: { at: [number, number]; mesh?: Mesh<BufferGeometry> }
+  private dressing = false
+  /** More buildings have come since */
+  private stale = false
+  private gone = false
 
   /** Asks for the tiles round `at`, nearest first, and lets go of those far behind */
   update(at: LngLat) {
@@ -139,6 +165,7 @@ export class City {
     }
     const cellOf = (b: Building) => b.key.map((v) => Math.max(0, Math.min(CELLS - 1, Math.floor((v / layer.extent) * CELLS)))).reduce((x, y) => x + y * CELLS)
     const found = settle(all).map((b) => ({ ...b, cell: cellOf(b) })).sort((a, b) => a.cell - b.cell)
+    const built: Tile['built'] = []
     t.outlines = found.filter((b) => b.base < 3).map((b) => b.rings[0]!.map((p): Pt => [p[0] / layer.extent, p[1] / layer.extent]))
 
     // Ground under every middle and corner, in one go
@@ -168,10 +195,15 @@ export class City {
         seed,
         ground: heights[0]!,
         low: Math.min(...heights),
-isCut: b.cut ? (p, q) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a] === layer.extent * k)) : undefined,
+        isCut: b.cut ? along(layer.extent * k) : undefined,
       }
       const from = city.position.length / 3
       city.add(f)
+      if (t.full) {
+        const o = f.rings[0]!
+        const mid: Pt = [(Math.min(...o.map((p) => p[0])) + Math.max(...o.map((p) => p[0]))) / 2, (Math.min(...o.map((p) => p[1])) + Math.max(...o.map((p) => p[1]))) / 2]
+        built.push({ f, at: mid, reach: Math.max(...o.map((p) => Math.hypot(p[0] - mid[0], p[1] - mid[1]))) })
+      }
       const range = cells.get(b.cell)
       if (range) range[1] = city.position.length / 3
       else cells.set(b.cell, [from, city.position.length / 3])
@@ -183,11 +215,9 @@ isCut: b.cut ? (p, q) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a]
       }
     }
     if (!city.position.length) return
-    const g = new BufferGeometry()
-    g.setAttribute('position', new Float32BufferAttribute(city.position, 3))
-    g.setAttribute('normal', new Float32BufferAttribute(city.normal, 3))
-    g.setAttribute('aWall', new Float32BufferAttribute(city.wall, 2))
-    g.setAttribute('aInfo', new Float32BufferAttribute(city.info, 4))
+    const g = geometryOf(city)
+    t.built = built
+    this.stale = true
     t.mesh = new Mesh(g, this.material)
     t.mesh.frustumCulled = false
     for (const [cell, [from, to]] of cells) {
@@ -203,6 +233,44 @@ isCut: b.cut ? (p, q) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a]
       t.mesh.add(caster)
     }
     this.group.add(t.mesh)
+  }
+
+  /** Eaves, balconies, signs and awnings of the buildings round here, a few milliseconds a frame */
+  private async dressNear(at: [number, number]) {
+    this.dressing = true
+    this.stale = false
+    const metres = metresAt(at[1])
+    const out = new CityMesh()
+    let since = performance.now()
+    for (const t of [...this.tiles.values()]) {
+      const corner: Pt = [(t.x / N - at[0]) * metres, (t.y / N - at[1]) * metres]
+      for (const { f, at: mid, reach } of t.built ?? []) {
+        if (Math.hypot(corner[0] + mid[0], corner[1] + mid[1]) - reach > DRESSED) continue
+        const shift = (p: Pt): Pt => [p[0] + corner[0], p[1] + corner[1]]
+        const back = (p: Pt): Pt => [p[0] - corner[0], p[1] - corner[1]]
+        const cut = f.isCut
+        // On a tile's very edge, give or take a rounding
+        dress(out, { ...f, rings: f.rings.map((r) => r.map(shift)), isCut: cut && ((a, b) => cut(snap(back(a), t.metres / N), snap(back(b), t.metres / N))) }, [0, 0])
+        if (performance.now() - since > 3) {
+          await pause()
+          if (this.gone) return
+          since = performance.now()
+        }
+      }
+    }
+    const old = this.near?.mesh
+    if (old) {
+      this.group.remove(old)
+      old.geometry.dispose()
+    }
+    this.near = { at }
+    if (out.position.length) {
+      const mesh = (this.near.mesh = new Mesh(geometryOf(out), this.material))
+      mesh.frustumCulled = false
+      mesh.castShadow = true
+      this.group.add(mesh)
+    }
+    this.dressing = false
   }
 
   /** Whether a building stands within a step of here; undefined while that isn't known */
@@ -221,6 +289,9 @@ isCut: b.cut ? (p, q) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a]
     this.material.uniforms.uTime!.value = seconds
     const [mx, my] = mercator(at)
     const metres = metresAt(my)
+    const moved = this.near ? Math.hypot(this.near.at[0] - mx, this.near.at[1] - my) * metres : Infinity
+    if (!this.dressing && (moved > AGAIN || this.stale)) void this.dressNear([mx, my])
+    this.near?.mesh?.position.set((this.near.at[0] - mx) * metres, -altitude, (this.near.at[1] - my) * metres)
     for (const t of this.tiles.values()) {
       if (!t.mesh) continue
       t.mesh.position.set((t.x / N - mx) * metres, -altitude, (t.y / N - my) * metres)
@@ -236,6 +307,8 @@ isCut: b.cut ? (p, q) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a]
   }
 
   dispose() {
+    this.gone = true
+    this.near?.mesh?.geometry.dispose()
     for (const t of this.tiles.values()) this.drop(t)
     this.tiles.clear()
     this.material.uniforms.uSigns!.value.dispose()

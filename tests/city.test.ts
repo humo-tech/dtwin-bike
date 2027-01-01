@@ -13,7 +13,7 @@ it('faces walls outwards, and stands them on the ground', () => {
   for (let i = 0; i < m.info.length / 4; i++) {
     const [x, y, z] = m.position.slice(i * 3, i * 3 + 3) as [number, number, number]
     const [nx, ny, nz] = m.normal.slice(i * 3, i * 3 + 3) as [number, number, number]
-    if (ny === 0 && y <= 120) expect((x - 6) * nx + (z - 4) * nz).toBeGreaterThan(0)
+    if (ny === 0 && y <= 121 && m.info[i * 4 + 3]! < 3) expect((x - 6) * nx + (z - 4) * nz).toBeGreaterThan(0)
   }
   const ys = m.position.filter((_, i) => i % 3 === 1)
   expect(ys.reduce((a, b) => Math.min(a, b))).toBe(96)
