@@ -52,6 +52,7 @@ function collection<T extends { id: string }>(name: 'routes' | 'rides', newest: 
     return committed
   }
   return {
+    newest,
     all: async () => ((await promised((await store()).getAll())) as T[]).sort((a, b) => newest(b) - newest(a)),
     get: async (id: string) => (await promised((await store()).get(id))) as T | undefined,
     put: (v: T) => write((s) => s.put(v)),

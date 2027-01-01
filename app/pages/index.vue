@@ -7,6 +7,7 @@ import type { LngLat } from '~/lib/geo'
 import { download, readGpx, writeGpx } from '~/lib/gpx'
 import { courseBounds, createMap, maplibregl, showCourse, showSearch } from '~/lib/map'
 import { findRoute } from '~/lib/routing'
+import { shelf } from '~/lib/shelf'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 
 const VIEW_KEY = 'dtwin-bike:view'
@@ -20,8 +21,10 @@ const justSaved = ref(false)
 const busy = ref('')
 const error = ref('')
 const notice = ref('')
-const savedRoutes = shallowRef<SavedRoute[]>([])
-const savedRides = shallowRef<SavedRide[]>([])
+const routeList = shelf<SavedRoute>(routes)
+const rideList = shelf<SavedRide>(rides)
+const { items: savedRoutes, gone: goneRoutes } = routeList
+const { items: savedRides, gone: goneRides } = rideList
 const garmin = reactive({ configured: false, open: false, list: [] as { id: number; name: string; date: string; metres?: number }[] })
 
 let map: maplibregl.Map | undefined
@@ -167,7 +170,7 @@ async function save() {
     course: course.value,
   })
   savedId.value = id
-  savedRoutes.value = await routes.all()
+  await routeList.load()
   return id
 }
 
@@ -203,17 +206,24 @@ function open(r: SavedRoute) {
   show(r.course, true)
 }
 
-async function removeRoute(r: SavedRoute) {
-  if (!confirm(`「${r.name}」を削除しますか？`)) return
-  await routes.remove(r.id)
-  if (savedId.value === r.id) savedId.value = undefined
-  savedRoutes.value = await routes.all()
+/** The × deletes, then is the button that brings back. Returns which it did; a double click shouldn't do both */
+async function toggleGone<T extends { id: string }>(list: ReturnType<typeof shelf<T>>, item: T, ev: MouseEvent): Promise<'gone' | 'back' | undefined> {
+  if (ev.detail > 1) return
+  const back = list.gone.has(item.id)
+  error.value = ''
+  try {
+    await (back ? list.restore(item) : list.remove(item))
+    return back ? 'back' : 'gone'
+  } catch (e) {
+    error.value = `${back ? '元に戻せません' : '削除できません'}: ${(e as Error).message}`
+  }
 }
 
-async function removeRide(r: SavedRide) {
-  if (!confirm(`「${r.name}」の走行記録を削除しますか？`)) return
-  await rides.remove(r.id)
-  savedRides.value = await rides.all()
+async function toggleRoute(r: SavedRoute, ev: MouseEvent) {
+  const did = await toggleGone(routeList, r, ev)
+  if (did === 'gone' && savedId.value === r.id) savedId.value = undefined
+  // Still the one on the map
+  if (did === 'back' && course.value === r.course) savedId.value = r.id
 }
 
 function exportFit(r: SavedRide) {
@@ -253,8 +263,8 @@ onMounted(async () => {
     localStorage.setItem(VIEW_KEY, JSON.stringify({ center: [lng, lat], zoom: map!.getZoom(), pitch: map!.getPitch(), bearing: map!.getBearing() }))
   })
   map.once('style.load', () => showCourse(map!, course.value))
-  savedRoutes.value = await routes.all()
-  savedRides.value = await rides.all()
+  await routeList.load()
+  await rideList.load()
   garmin.configured = await $fetch('/api/garmin/status').then((r) => r.configured, () => false)
 })
 
@@ -303,21 +313,21 @@ onBeforeUnmount(() => {
       <section>
         <h2>保存したルート</h2>
         <p v-if="!savedRoutes.length" class="muted">まだありません</p>
-        <div v-for="r in savedRoutes" :key="r.id" class="line">
-          <button class="item" :aria-pressed="r.id === savedId" @click="open(r)">
-            {{ r.name }}<small class="muted">{{ km(r.course.length) }} km ・ ↑{{ r.course.climb.toFixed(0) }} m</small>
+        <div v-for="r in savedRoutes" :key="r.id" class="line" :class="{ gone: goneRoutes.has(r.id) }">
+          <button class="item" :aria-pressed="r.id === savedId" :disabled="goneRoutes.has(r.id)" @click="open(r)">
+            <span>{{ r.name }}</span><small class="muted">{{ goneRoutes.has(r.id) ? '削除しました' : `${km(r.course.length)} km ・ ↑${r.course.climb.toFixed(0)} m` }}</small>
           </button>
-          <button :aria-label="`${r.name} を削除`" @click="removeRoute(r)">×</button>
+          <button :aria-label="goneRoutes.has(r.id) ? `${r.name} を元に戻す` : `${r.name} を削除`" @click="toggleRoute(r, $event)">{{ goneRoutes.has(r.id) ? '元に戻す' : '×' }}</button>
         </div>
       </section>
 
       <section v-if="savedRides.length">
         <h2>走行記録</h2>
-        <div v-for="r in savedRides" :key="r.id" class="line">
-          <button class="item" title="FIT をダウンロード" @click="exportFit(r)">
-            {{ r.name }}<small class="muted">{{ new Date(r.startedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' }) }} ・ {{ km(r.samples.at(-1)?.dist ?? 0) }} km ・ FIT ↓</small>
+        <div v-for="r in savedRides" :key="r.id" class="line" :class="{ gone: goneRides.has(r.id) }">
+          <button class="item" title="FIT をダウンロード" :disabled="goneRides.has(r.id)" @click="exportFit(r)">
+            <span>{{ r.name }}</span><small v-if="goneRides.has(r.id)" class="muted">削除しました</small><small v-else class="muted">{{ new Date(r.startedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' }) }} ・ {{ km(r.samples.at(-1)?.dist ?? 0) }} km ・ FIT ↓</small>
           </button>
-          <button :aria-label="`${r.name} の記録を削除`" @click="removeRide(r)">×</button>
+          <button :aria-label="goneRides.has(r.id) ? `${r.name} の記録を元に戻す` : `${r.name} の記録を削除`" @click="toggleGone(rideList, r, $event)">{{ goneRides.has(r.id) ? '元に戻す' : '×' }}</button>
         </div>
         <p class="muted"><a href="https://connect.garmin.com/modern/import-data" target="_blank" rel="noopener">Garmin Connect のインポート</a>に FIT をドロップすると登録されます。</p>
       </section>
@@ -349,6 +359,8 @@ p { margin: 0; }
 @keyframes spin { to { rotate: 360deg; } }
 .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; max-height: 300px; overflow: auto; }
 .line { display: flex; gap: 6px; margin-bottom: 6px; }
+.line > :last-child { flex: none; }
+.gone .item span { opacity: 0.6; text-decoration: line-through; }
 .item { flex: 1; text-align: left; min-width: 0; overflow-wrap: anywhere; }
 .item small { display: block; }
 .item[aria-pressed='true'] { border-color: var(--accent); }
