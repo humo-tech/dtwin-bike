@@ -1,5 +1,6 @@
 // The rider and the bike. Metres; forward is -z, up is y, right is x
 import { BufferGeometry, CatmullRomCurve3, Color, CylinderGeometry, Float32BufferAttribute, Group, LatheGeometry, Mesh, MeshStandardMaterial, SphereGeometry, TorusGeometry, TubeGeometry, Vector2, Vector3, type Material } from 'three'
+import { ARM, LEG, SIDES, bonesAt, facing, limbSkin, trunkSkin, type Skin } from './rider'
 
 const UP = new Vector3(0, 1, 0)
 const v = (x: number, y: number, z: number) => new Vector3(x, y, z)
@@ -168,24 +169,36 @@ export function buildCyclist() {
   tube(v(0.045, bb.y - 0.095, bb.z), v(0.045, rear.y - 0.1, rear.z + 0.02), 0.003, 0.005, steel)
   tube(v(0.05, rear.y - 0.02, rear.z), v(0.05, rear.y - 0.11, rear.z + 0.02), 0.008, 0.016, black)
 
-  // The rider, low over the bars
-  add(loft([
-    { y: 0.965, z: 0.33, w: 0.05, d: 0.03, color: NIGHT },
-    { y: 0.99, z: 0.32, w: 0.135, d: 0.085, color: NIGHT },
-    { y: 1.045, z: 0.265, w: 0.158, d: 0.115, color: NIGHT },
-    { y: 1.1, z: 0.2, w: 0.146, d: 0.11, color: NIGHT },
-    { y: 1.118, z: 0.178, w: 0.141, d: 0.106, color: TEAL },
-    { y: 1.13, z: 0.162, w: 0.139, d: 0.104, color: TEAL },
-    { y: 1.142, z: 0.146, w: 0.138, d: 0.103, color: PINK },
-    { y: 1.205, z: 0.05, w: 0.143, d: 0.102, color: PINK },
-    { y: 1.255, z: -0.045, w: 0.163, d: 0.11, color: PINK },
-    { y: 1.27, z: -0.075, w: 0.17, d: 0.112, color: WHITE },
-    { y: 1.283, z: -0.105, w: 0.176, d: 0.113, color: WHITE },
-    { y: 1.292, z: -0.13, w: 0.181, d: 0.112, color: PINK },
-    { y: 1.315, z: -0.2, w: 0.178, d: 0.1, color: PINK },
-    { y: 1.335, z: -0.25, w: 0.12, d: 0.08, color: PINK },
-    { y: 1.35, z: -0.275, w: 0.062, d: 0.062, color: NIGHT },
-  ]), cloth)
+  // The rider, low over the bars. Skins are made over every frame (`rider.ts`)
+  const bare = new MeshStandardMaterial({ vertexColors: true, roughness: 0.6, emissive: '#40262c', emissiveIntensity: 0.25 })
+  /** `flip` for a skin that's wound the other way round, as a mirrored limb is */
+  const dress = <T>(skin: Skin<T>, flip = false) => {
+    const index: number[] = []
+    for (let i = 1; i < skin.rings; i++) {
+      for (let k = 0; k < SIDES; k++) {
+        const n = (k + 1) % SIDES
+        const [p, q] = [(i - 1) * SIDES, i * SIDES]
+        index.push(p + k, q + k, p + n, p + n, q + k, q + n)
+      }
+    }
+    if (flip) index.reverse()
+    const g = new BufferGeometry()
+    const position = new Float32BufferAttribute(new Float32Array(skin.rings * SIDES * 3), 3)
+    const normal = position.clone()
+    g.setAttribute('position', position)
+    g.setAttribute('normal', normal)
+    g.setAttribute('color', new Float32BufferAttribute(skin.colors, 3))
+    g.setIndex(index)
+    add(g, bare).frustumCulled = false
+    return (now: T) => {
+      skin.place(now, position.array as Float32Array)
+      position.needsUpdate = true
+      facing(position.array as Float32Array, skin.rings, flip, normal.array as Float32Array)
+      normal.needsUpdate = true
+    }
+  }
+  const trunk = dress(trunkSkin())
+  const [legSkin, armSkin] = [limbSkin(LEG), limbSkin(ARM)]
   tube(v(0, 1.33, -0.25), v(0, 1.42, -0.335), 0.05, 0.052, skin)
   const face = ball(0.092, v(0, 1.455, -0.375), skin)
   face.scale.set(0.84, 1.1, 1)
@@ -210,72 +223,37 @@ export function buildCyclist() {
     tube(v(x, 1.52 + lift - 0.003, -0.42), v(x * 0.75, 1.52 + lift - 0.012, -0.27), 0.009, 0.007, x ? black : pink)
   }
 
-  const joint = (r: number, material: Material) => add(new SphereGeometry(r, 14, 10), material)
-  /** Tapered, `a` at its top end */
-  const limb = (a: number, b: number, material: Material) => add(new CylinderGeometry(b, a, 1, 14), material)
+  const arms = [0, 1].map((i) => dress(armSkin, i === 1))
   for (const side of [-1, 1]) {
-    const shoulder = v(side * 0.165, 1.29, -0.19)
-    const elbow = v(side * 0.215, 1.085, -0.335)
-    const wrist = v(side * 0.198, 0.995, -0.525)
-    ball(0.064, shoulder, mat(PINK, 0.3, 0.55))
-    const cuff = shoulder.clone().lerp(elbow, 0.72)
-    span(limb(0.06, 0.047, mat(PINK, 0.3, 0.55)), shoulder, cuff)
-    span(limb(0.049, 0.048, white), cuff, shoulder.clone().lerp(elbow, 0.78))
-    span(limb(0.043, 0.037, skin), cuff, elbow)
-    ball(0.038, elbow, skin)
-    span(limb(0.039, 0.025, skin), elbow, wrist)
     const glove = ball(0.034, v(side * 0.2, 0.985, -0.55), lycra)
     glove.scale.set(0.9, 0.8, 1.5)
   }
-
-  const legs = [-1, 1].map((side) => ({
-    side,
-    short: limb(0.088, 0.066, lycra),
-    band: limb(0.0665, 0.064, neon),
-    thigh: limb(0.063, 0.05, skin),
-    knee: joint(0.051, skin),
-    calf: limb(0.047, 0.056, skin),
-    shin: limb(0.056, 0.031, skin),
-    sock: limb(0.037, 0.032, white),
+  const legs = [0, 1].map((i) => ({
+    skin: dress(legSkin, i === 0),
     shoe: add(loft([
-      { y: 0.02, z: 0.085, w: 0.022, d: 0.03, color: WHITE },
-      { y: 0.018, z: 0.06, w: 0.034, d: 0.045, color: WHITE },
-      { y: 0.01, z: 0, w: 0.036, d: 0.042, color: WHITE },
+      { y: 0.035, z: 0.085, w: 0.022, d: 0.03, color: WHITE },
+      { y: 0.03, z: 0.06, w: 0.034, d: 0.052, color: WHITE },
+      { y: 0.012, z: 0, w: 0.036, d: 0.044, color: WHITE },
       { y: 0, z: -0.07, w: 0.043, d: 0.03, color: WHITE },
       { y: -0.006, z: -0.13, w: 0.034, d: 0.02, color: PINK },
       { y: -0.008, z: -0.155, w: 0.01, d: 0.008, color: PINK },
     ]), cloth),
   }))
 
-  const pose = (crank: number, wheel: number) => {
+  let worked = 0
+  const pose = (crank: number, wheel: number, effort: number) => {
     for (const w of wheels) w.rotation.x = -wheel
     crankset.rotation.x = -crank
-    for (const { side, short, band, thigh, knee, calf, shin, sock, shoe } of legs) {
-      const a = crank + (side > 0 ? Math.PI : 0)
-      const pedal = v(side * 0.105, bb.y + Math.cos(a) * 0.17, bb.z - Math.sin(a) * 0.17)
-      // Toes down on the way up
-      const tilt = -0.18 + 0.22 * Math.sin(a)
-      const ankle = pedal.clone().add(v(0, 0.105 - tilt * 0.12, 0.085))
-      const top = v(side * 0.085, 1.0, 0.245)
-      // Knee: two links meeting ahead of the line from hip to ankle
-      const upper = 0.43
-      const lower = 0.42
-      const d = Math.min(top.distanceTo(ankle), upper + lower - 0.001)
-      const along = (upper ** 2 - lower ** 2 + d ** 2) / (2 * d)
-      const out = Math.sqrt(Math.max(0, upper ** 2 - along ** 2))
-      const dir = new Vector3().subVectors(ankle, top).normalize()
-      const bend = top.clone().addScaledVector(dir, along).add(v(0, -dir.z, dir.y).normalize().multiplyScalar(out))
-      const on = (p: Vector3, q: Vector3, t: number) => p.clone().lerp(q, t)
-      span(short, top, on(top, bend, 0.62))
-      span(band, on(top, bend, 0.61), on(top, bend, 0.65))
-      span(thigh, on(top, bend, 0.63), bend)
-      knee.position.copy(bend)
-      span(calf, bend, on(bend, ankle, 0.32))
-      span(shin, on(bend, ankle, 0.31), ankle)
-      span(sock, on(bend, ankle, 0.76), ankle)
-      shoe.position.copy(pedal).add(v(0, 0.045, 0.03))
-      shoe.rotation.x = tilt
-    }
+    worked += (Math.max(0, Math.min(1, effort)) - worked) * 0.04
+    const now = bonesAt(crank, worked)
+    trunk(now)
+    now.arms.forEach((chain, i) => arms[i]!({ chain, side: chain.side, push: now.legs[i]!.push }))
+    now.legs.forEach((leg, i) => {
+      const { skin, shoe } = legs[i]!
+      skin({ chain: leg, side: leg.side, push: leg.push, calf: leg.calf })
+      shoe.position.copy(leg.pedal).add(v(0, 0.045, 0.03))
+      shoe.rotation.x = leg.tilt
+    })
   }
   return { root, pose }
 }

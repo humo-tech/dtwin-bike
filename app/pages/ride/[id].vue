@@ -405,7 +405,7 @@ function start(c: Course, stage: Stage, calm: boolean) {
     fov += (FOV + 20 * still * pace - fov) * soft(1.5)
     const roll = -lean * 0.3 * still
     if (!calm) stage.streaks.update(Math.min(real, 0.1), wind, [heading[0] * v * Math.min(real, 0.1), heading[1] * v * Math.min(real, 0.1)], near(from, eye))
-    stage.render({ visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, fov, roll, crank, wheel })
+    stage.render({ visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, fov, roll, crank, wheel, effort: hud.power / 320 })
 
     if (now - hudAt > 200) {
       hudAt = now
