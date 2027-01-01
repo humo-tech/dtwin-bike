@@ -6,6 +6,7 @@ import { pathHeading } from '~/lib/roadPath'
 
 const props = defineProps<{ course: Course; at: number }>()
 
+const ZOOM = 12.8 // 1.8 km or so across: the rivers and main roads that tell you where you are
 const TICK_MS = 200 // as often as `at` changes
 const el = ref<HTMLDivElement>()
 const whole = ref(false)
@@ -20,7 +21,7 @@ const bearing = () => {
 function follow(duration = TICK_MS) {
   const p = pointAt(props.course, props.at)
   rider?.setLngLat(p).setRotation(bearing())
-  if (!whole.value) map?.easeTo({ center: p, bearing: bearing(), zoom: 14.8, duration, easing: (t) => t })
+  if (!whole.value) map?.easeTo({ center: p, bearing: bearing(), zoom: ZOOM, duration, easing: (t) => t })
 }
 
 function toggle() {
@@ -34,7 +35,7 @@ watch(() => props.at, () => follow())
 onMounted(() => {
   const p = pointAt(props.course, props.at)
   // The big map behind it carries the attribution
-  map = createMap(el.value!, { center: p, zoom: 14.8, bearing: bearing(), interactive: false, attributionControl: false }, true)
+  map = createMap(el.value!, { center: p, zoom: ZOOM, bearing: bearing(), interactive: false, attributionControl: false }, true)
   map.addControl(new maplibregl.ScaleControl({ maxWidth: 70 }), 'bottom-left')
   const arrow = document.createElement('div')
   arrow.className = 'minimap-rider'
