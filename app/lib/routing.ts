@@ -25,6 +25,9 @@ async function brouter(profile: string, points: LngLat[], signal?: AbortSignal):
   }
 }
 
+/** On roads for vehicles or not at all */
+export const findRoad = (points: LngLat[], signal?: AbortSignal) => brouter('moped', points, signal)
+
 async function osrm(points: LngLat[], signal?: AbortSignal): Promise<LngLat[]> {
   const coords = points.map((p) => p.map((v) => v.toFixed(6)).join(',')).join(';')
   const res = await fetch(`https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coords}?overview=full&geometries=geojson`, { signal })

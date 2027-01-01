@@ -5,10 +5,11 @@ import { pointAt, type Course } from '~/lib/course'
 import { encodeRide, readFitTrack } from '~/lib/fit'
 import type { LngLat } from '~/lib/geo'
 import { download, readGpx, readKml, writeGpx } from '~/lib/gpx'
+import { findLoop } from '~/lib/loop'
 import { courseBounds, createMap, maplibregl, showCourse, showSearch } from '~/lib/map'
 import { laidOnRoads } from '~/lib/matching'
 import { isOutline, missed, MOST, readPoints, thinned, withoutSpurs } from '~/lib/outline'
-import { findRoute } from '~/lib/routing'
+import { findRoad, findRoute } from '~/lib/routing'
 import { shelf, UNDO_MS } from '~/lib/shelf'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 import { readText } from '~/lib/text'
@@ -35,6 +36,7 @@ const { items: savedRides, gone: goneRides } = rideList
 const outline = reactive({ open: false, text: '' })
 /** The waypoints came from elsewhere and are only roughly where they should be */
 let rough = false
+const loop = reactive({ open: false, km: 50 })
 const garmin = reactive({ configured: false, open: false, list: [] as { id: number; name: string; date: string; metres?: number }[] })
 
 let map: maplibregl.Map | undefined
@@ -171,6 +173,35 @@ function sketch(points: LngLat[], called: string) {
   few.forEach((p) => around.extend(p))
   map!.fitBounds(around, { padding: { top: 60, bottom: 190, left: 390, right: 60 }, maxZoom: 15, duration: 800 })
   if (few.length < points.length) notice.value = `${points.length} 点のうち、形をよく表す ${MOST} 点を経由点にしました。`
+}
+
+/** Another way round each time it's asked */
+function makeLoop() {
+  const start = waypoints.value[0] ?? course.value?.points[0]
+  if (!start) return
+  const metres = loop.km * 1000
+  void run(`${loop.km} km の周回を探しています…`, async (signal) => {
+    const found = await findLoop(start, metres, Math.random() * 2 * Math.PI, (points) => findRoad(points, signal), signal).catch((e) => {
+      signal.throwIfAborted()
+      throw e instanceof TypeError ? new Error('経路サーバーにつながりません') : new Error('ここを起点に周回できる車道が見つかりません。起点を道の近くに動かしてみてください')
+    })
+    signal.throwIfAborted()
+    busy.value = '勾配を調べています…'
+    const c = await buildCourse(found.line, signal)
+    rough = true
+    brought.value = undefined
+    savedId.value = undefined
+    waypoints.value = found.points
+    drawMarkers()
+    name.value = `${loop.km} km 周回`
+    show(c, true)
+    const twice = Math.round(found.twice * 100)
+    notice.value = [
+      missed(found.line, [start]).length > 0 && '起点の近くに車道がないので、いちばん近い道から始まります。',
+      Math.abs(found.length / metres - 1) > 0.1 && `ぴったりの道がなく、${km(found.length)} km になりました。`,
+      twice > 20 && `ほかに道が少なく、${twice}% は同じ道を通ります。`,
+    ].filter(Boolean).join('')
+  })
 }
 
 function sketchText() {
@@ -357,6 +388,7 @@ onBeforeUnmount(() => {
       <div class="row">
         <label class="button">ファイルを読む<input type="file" accept=".gpx,.fit,.zip,.kml,.csv,.txt" hidden @change="importFile" /></label>
         <button :aria-expanded="outline.open" @click="outline.open = !outline.open">点を貼る</button>
+        <button :aria-expanded="loop.open" @click="loop.open = !loop.open">周回を作る</button>
         <button v-if="hasServer" :aria-expanded="garmin.open" @click="openGarmin">Garmin から</button>
       </div>
 
@@ -364,6 +396,12 @@ onBeforeUnmount(() => {
         <label for="points">通る点の座標（1 行に「緯度, 経度」）か、Google マップの「ルート」の URL</label>
         <textarea id="points" v-model="outline.text" rows="5" required spellcheck="false" placeholder="35.2324, 139.1069&#10;35.2445, 139.0480" />
         <button>道をつなぐ</button>
+      </form>
+
+      <form v-if="loop.open" class="box" @submit.prevent="makeLoop">
+        <label>距離 <input v-model.number="loop.km" type="number" min="5" max="150" required /> km</label>
+        <button :disabled="!!busy || (!waypoints.length && !course)">{{ waypoints.length > 1 ? '別の周回を探す' : '周回を探す' }}</button>
+        <p class="muted">{{ waypoints.length || course ? '起点は最初の点。押すたびに違う向きで探します。' : '先に地図をクリックして、起点を置いてください。' }}</p>
       </form>
 
       <section v-if="garmin.open" class="box">

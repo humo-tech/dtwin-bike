@@ -28,6 +28,7 @@ Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which
 - `findRoute()` tries BRouter `moped` first (carriageways only, no motorways), then `moped` with the points moved onto a road, then `fastbike`, then OSRM. These are public servers. `onRoads: false` means a fallback that may use footways, and the planner says so.
 - Imported tracks (GPX / FIT / Garmin) have no waypoints. `matching.ts` lays them on the roads of the vector tiles first (Viterbi; `matchTo` is pure, testable), in the browser only: a track may start at somebody's home, so don't send it to a matching service. Where the roads don't fit, the recorded line is kept.
 - A file whose points are far apart is an outline, not a track (`outline.ts`, pure, testable): its points become waypoints for `findRoute()`, as pasted coordinates and Google Maps links do. `rough` in the planner marks such waypoints, for which short spurs are cut off the route.
+- `findLoop()` (`loop.ts`) makes a loop of a wanted length: a ring of points through the start, routed with BRouter `moped` and resized until the length is right, at most eight requests.
 - `buildCourse()` resamples to 10 m and reads elevation from Mapterhorn DEM tiles (`dem.ts`).
 - The DEM is the ground surface, so bridges and tunnels are interpolated in a straight line between their ends. BRouter does not return bridge or tunnel tags; `findStructures` in `streets.ts` matches the course against `brunnel` in the vector tiles instead.
 - Saved routes without `tunnels` predate that step; the ride page rebuilds and re-saves them.
