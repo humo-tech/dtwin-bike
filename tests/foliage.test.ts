@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { conifer, crown, shrink, type Level } from '../app/lib/foliage'
+import { Color, Matrix4, MeshLambertMaterial } from 'three'
+import { Grove, LEVELS, conifer, crown, shrink, type Level } from '../app/lib/foliage'
 
 it('keeps as much of a leaf picture opaque in its smaller copies', () => {
   const size = 64
@@ -14,7 +15,7 @@ it('keeps as much of a leaf picture opaque in its smaller copies', () => {
 })
 
 it('lights a crown as a ball, and keeps it to its size', () => {
-  for (const [g, centre, reach] of [[crown(54, 0.42), 0, 0.7], [conifer(), 0.5, 1.25]] as const) {
+  for (const [g, centre, reach] of [[crown(54, 0.42), 0, 0.7], [conifer(13, 11), 0.5, 1.25]] as const) {
     const [p, n] = [g.attributes.position!, g.attributes.normal!]
     expect(n.count).toBe(p.count)
     let out = 0
@@ -25,4 +26,22 @@ it('lights a crown as a ball, and keeps it to its size', () => {
     }
     expect(out / p.count).toBeGreaterThan(0.93)
   }
+})
+
+it('draws every plant once, in the detail its distance asks for', () => {
+  const [near, mid, far] = LEVELS.tree().map((g) => g.attributes.position!.count)
+  expect(mid).toBeLessThan(near! * 0.7)
+  expect(far).toBeLessThan(near! * 0.5)
+
+  const grove = new Grove(LEVELS.tree(), new MeshLambertMaterial(), 50, 10)
+  grove.plant([10, 100, 400, 20].map((x) => ({ m: new Matrix4().makeTranslation(x, 0, 0), c: new Color(x / 1000, 0, 0) })))
+  const drawn = () => grove.meshes.map((m) => Array.from({ length: m.count }, (_, i) => m.instanceMatrix.array[i * 16 + 12]))
+  grove.view(0, 0)
+  expect(drawn()).toEqual([[10, 20], [100], [400]])
+  grove.view(400, 0)
+  expect(drawn()).toEqual([[400], [], [10, 100, 20]])
+  expect(grove.meshes[2]!.instanceColor!.getX(1)).toBeCloseTo(0.1)
+  grove.plant([])
+  grove.view(0, 0)
+  expect(drawn()).toEqual([[], [], []])
 })

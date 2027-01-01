@@ -3,6 +3,9 @@ import { VectorTile } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 
 export const Z = 14
+/** Lets a frame be drawn in the middle of long work */
+export const breathe = () => new Promise<void>((done) => setTimeout(done))
+
 export const N = 2 ** Z
 const KEEP = 40
 

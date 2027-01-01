@@ -5,7 +5,7 @@ import Point from '@mapbox/point-geometry'
 import { fromVectorTileJs } from '@maplibre/vt-pbf'
 import { PbfReader } from 'pbf'
 import type { Course } from './course'
-import { tileJson } from './tiles'
+import { breathe, tileJson } from './tiles'
 
 type XY = [number, number]
 type Feature = Pick<VectorTileFeature, 'type' | 'properties' | 'id' | 'extent' | 'loadGeometry'>
@@ -14,10 +14,8 @@ const REACH_M = 10
 const LEAST_Z = 11
 const KEPT = ['motorway', 'rail', 'transit', 'ferry', 'aerialway']
 
-function near(p: XY, along: XY[], reach: number): boolean {
-  for (let i = 1; i < along.length; i++) {
-    const a = along[i - 1]!
-    const b = along[i]!
+function near(p: XY, along: [XY, XY][], reach: number): boolean {
+  for (const [a, b] of along) {
     if (Math.min(a[0], b[0]) - reach > p[0] || Math.max(a[0], b[0]) + reach < p[0] || Math.min(a[1], b[1]) - reach > p[1] || Math.max(a[1], b[1]) + reach < p[1]) continue
     const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
     const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)))
@@ -28,6 +26,18 @@ function near(p: XY, along: XY[], reach: number): boolean {
 
 /** The parts of a line further than `reach` from any of `runs` */
 export function cutAlong(line: XY[], runs: XY[][], reach: number): XY[][] {
+  // Most roads in a tile are nowhere near the course: only what's by this one is looked at point by point
+  const xs = line.map((p) => p[0])
+  const ys = line.map((p) => p[1])
+  const box = [Math.min(...xs) - reach, Math.min(...ys) - reach, Math.max(...xs) + reach, Math.max(...ys) + reach] as const
+  const along: [XY, XY][] = []
+  for (const r of runs) {
+    for (let i = 1; i < r.length; i++) {
+      const [a, b] = [r[i - 1]!, r[i]!]
+      if (Math.max(a[0], b[0]) >= box[0] && Math.max(a[1], b[1]) >= box[1] && Math.min(a[0], b[0]) <= box[2] && Math.min(a[1], b[1]) <= box[3]) along.push([a, b])
+    }
+  }
+  if (!along.length) return line.length > 1 ? [line] : []
   const out: XY[][] = []
   let part: XY[] | undefined
   for (let i = 1; i < line.length; i++) {
@@ -36,7 +46,7 @@ export function cutAlong(line: XY[], runs: XY[][], reach: number): XY[][] {
     const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (reach / 2)))
     for (let k = i === 1 ? 0 : 1; k <= n; k++) {
       const p: XY = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]
-      if (runs.some((r) => near(p, r, reach))) {
+      if (near(p, along, reach)) {
         part = undefined
         continue
       }
@@ -47,6 +57,36 @@ export function cutAlong(line: XY[], runs: XY[][], reach: number): XY[][] {
     }
   }
   return out.filter((l) => l.length > 1)
+}
+
+/** A tile with one layer exchanged. It is its layers one after another, so the rest go over as they are:
+ * in a city, writing them all anew would hold up a frame */
+export function exchange(tile: Uint8Array, name: string, layer: Uint8Array): Uint8Array<ArrayBuffer> {
+  const kept: Uint8Array[] = []
+  const pbf = new PbfReader(tile)
+  while (pbf.pos < pbf.length) {
+    const from = pbf.pos
+    const tag = pbf.readVarint()
+    let called: string | undefined
+    if (tag >> 3 === 3) {
+      const end = pbf.readVarint() + pbf.pos
+      while (pbf.pos < end && called === undefined) {
+        const field = pbf.readVarint()
+        if (field >> 3 === 1) called = pbf.readString()
+        else pbf.skip(field)
+      }
+      pbf.pos = end
+    } else pbf.skip(tag)
+    if (called !== name) kept.push(tile.subarray(from, pbf.pos))
+  }
+  const parts = [...kept, layer]
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+  let at = 0
+  for (const p of parts) {
+    out.set(p, at)
+    at += p.length
+  }
+  return out
 }
 
 /** Loads the map's tiles, for MapLibre's `addProtocol`: `along://planet`, then `along://z/x/y` */
@@ -89,8 +129,8 @@ export function tilesAlong(c: Course) {
       const cut = lines.map((l) => l.map((p) => new Point(Math.round(p[0]), Math.round(p[1]))))
       return [{ type: f.type, properties: f.properties, id: f.id, extent, loadGeometry: () => cut }]
     })
-    const layers = { ...tile.layers, transportation: { version: roads.version, name: roads.name, extent, length: features.length, feature: (i: number) => features[i]! } }
-    const out = fromVectorTileJs({ layers })
-    return { data: out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer }
+    await breathe()
+    const layers = { transportation: { version: roads.version, name: roads.name, extent, length: features.length, feature: (i: number) => features[i]! } }
+    return { data: exchange(new Uint8Array(data), 'transportation', fromVectorTileJs({ layers })).buffer }
   }
 }

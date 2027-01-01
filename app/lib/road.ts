@@ -3,7 +3,7 @@
 import { BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, LineSegments, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DECK, buildBridge, runsOf, type BridgeParts } from './bridge'
-import type { Foliage } from './foliage'
+import type { Foliage, Grove } from './foliage'
 import { onLight } from './light'
 import { gradeColor, tunnelAt, valueAt, type Course } from './course'
 import { KINDS, findNodes, mouthAt, mouthFrom, nearestOn, type Line, type Node } from './crossroads'
@@ -14,6 +14,7 @@ import { PART, Ribbon, type Look, type Vec3 } from './ribbon'
 import { Roadside, type VergeRow } from './roadside'
 import { LAMP_GAP, roadMaterial } from './roadShader'
 import { SIDE_REACH, buildSideStreets, instanced, nearestRow, sideGroup, type Spine } from './sideStreets'
+import { breathe } from './tiles'
 import { linesAround, localTo, segmentsOf, streetAt } from './streets'
 import { buildTunnel, tunnelMaterials } from './tunnel'
 
@@ -30,6 +31,7 @@ interface Stretch {
   heights: number[]
   widths: number[]
   dropped?: boolean
+  groves?: Grove[]
   /** Streets round it, in metres from the anchor */
   lines?: Line[]
 }
@@ -140,6 +142,7 @@ export class Road {
     const local = localTo(anchor)
 
     const ways = await linesAround(rows.map((r) => r.p), local, SIDE_REACH)
+    await breathe()
     const streets = segmentsOf(ways)
     const found = rows.map((r) => streetAt(streets, local(r.p), r.h))
     // Most common within 20 m, so a crossing doesn't widen the road for a moment
@@ -162,6 +165,7 @@ export class Road {
     const right = (i: number, m: number) => offset(rows[i]!.p, rows[i]!.h[1] * m, -rows[i]!.h[0] * m)
     const ground = await sampleElevation(rows.flatMap((_, i) => ACROSS.map((a) => right(i, (a * widths[i]!) / 2))), 0)
     if (st.dropped) return
+    await breathe()
     const across = rows.map((_, i) => ground.slice(i * 5, i * 5 + 5))
     const inside = rows.map((r) => !!tunnelAt(c, r.s))
     const heights = roadHeights(across, rows.map((r) => valueAt(c, c.ele, r.s)), inside).map((h) => h + 0.12)
@@ -189,6 +193,8 @@ export class Road {
     const mouth = rows.map((r) => mouthFrom(mouths, r.s))
     const open = (i: number, side: number) => mouth[i]![0] < 0 && (mouth[i]![3] === 0 || mouth[i]![3] === side)
 
+    await breathe()
+    if (st.dropped) return
     const color = new Color()
     const last = rows.length - 1 - PAD
     const lit = profiles.map((p, i) => (inside[i] ? 2 : p.kind === 'path' ? 0 : 1)) // 2: by the tunnel's lamps
@@ -227,6 +233,8 @@ export class Road {
       buildBridge(ribbon, on, (k) => look(from + k), parts, (k) => mouth[from + k]![0] < 0)
     }
 
+    await breathe()
+    if (st.dropped) return
     const group = new Group()
     group.add(new Mesh(ribbon.geometry(), this.material))
     this.addBridge(group, parts)
@@ -279,7 +287,9 @@ export class Road {
     }))
     const furnish = () => this.roadside.build(verge, PAD, last, lines, look, this.sideMaterials[0]!, local, ([e, n]) => offset(anchor, e, n), () => !!st.dropped)
     this.sideQueue = this.sideQueue.then(async () => {
-      this.beside(st, await furnish())
+      const verge = await furnish()
+      this.beside(st, verge?.group)
+      st.groves = verge?.groves
       await this.surround(st, lines, nodes, spine)
     }).catch((e) => console.warn('Roadside failed to load', e))
   }
@@ -324,7 +334,9 @@ export class Road {
     })
     const lngM = LAT_M * Math.cos((at[1] * Math.PI) / 180)
     for (const st of this.stretches.values()) {
-      if (st.group) st.group.position.set((st.anchor![0] - at[0]) * lngM, -altitude, -(st.anchor![1] - at[1]) * LAT_M)
+      if (!st.group) continue
+      const p = st.group.position.set((st.anchor![0] - at[0]) * lngM, -altitude, -(st.anchor![1] - at[1]) * LAT_M)
+      for (const g of st.groves ?? []) g.view(-p.x, -p.z)
     }
   }
 

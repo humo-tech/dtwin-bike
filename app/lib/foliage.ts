@@ -1,6 +1,6 @@
 // Leaves: cards with a cluster of them painted on, cut out by their alpha, round a dark heart. Every card is
 // lit as the crown it belongs to, not as the flat thing it is, so a tree shades softly from top to bottom
-import { BufferGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, LinearFilter, LinearMipmapLinearFilter, MeshLambertMaterial, RGBAFormat, SRGBColorSpace, UnsignedByteType, Vector3 } from 'three'
+import { BufferGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, MeshLambertMaterial, RGBAFormat, SRGBColorSpace, UnsignedByteType, Vector3, type Matrix4 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { onLight } from './light'
 
@@ -194,20 +194,22 @@ export function crown(cards: number, size: number, seed = 0): BufferGeometry {
     const half = (size / 2) * (0.85 + chance(i, seed + 36) * 0.3)
     c.add(at, u.multiplyScalar(half), v.multiplyScalar(half), (p) => p.clone().addScaledVector(out, 0.15), (0.72 + 0.28 * ((y + 1) / 2)) * (1 - deep * 0.25))
   }
-  const ball = new IcosahedronGeometry(0.5 - size * 0.38, 1)
+  const ball = new IcosahedronGeometry(0.5 - size * 0.38, cards < 10 ? 0 : 1)
   ball.setAttribute('normal', new Float32BufferAttribute(Array.from(ball.attributes.position!.array), 3))
   ball.normalizeNormals()
   // The heart first: what it hides needn't be drawn
   return mergeGeometries([heart(ball, 0.5), c.geometry()])
 }
 
-/** A conifer's crown, radius 1 at its foot and 1 high: tiers of drooping twigs */
-export function conifer(): BufferGeometry {
+/** A conifer's crown, radius 1 at its foot and 1 high: tiers of drooping twigs, `most` in the lowest */
+export function conifer(TIERS: number, most: number): BufferGeometry {
   const c = new Cards()
-  const TIERS = 13
+  // With fewer of them, each has more to fill
+  const tall = (0.085 * 13) / TIERS
+  const broad = (0.42 * 11) / most
   for (let t = 0; t < TIERS; t++) {
     const up = t / TIERS
-    const n = Math.round(11 - up * 6)
+    const n = Math.round(most * (1 - up * 0.55))
     const r = (1 - up) * 0.95 + 0.06
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + t * 1.3 + chance(i, t + 41) * 0.5
@@ -215,8 +217,8 @@ export function conifer(): BufferGeometry {
       const along = new Vector3(Math.cos(a) * r, -0.07 - chance(i, t + 42) * 0.05, Math.sin(a) * r).multiplyScalar(0.5)
       // Turned a little about the twig, this way and that, to be seen from the side too
       const tip = (i % 2 ? 1 : -1) * (0.35 + chance(i, t + 43) * 0.5)
-      const wide = r * 0.42
-      const across = new Vector3(-Math.sin(a) * Math.cos(tip) * wide, Math.sin(tip) * 0.085, Math.cos(a) * Math.cos(tip) * wide)
+      const wide = r * broad
+      const across = new Vector3(-Math.sin(a) * Math.cos(tip) * wide, Math.sin(tip) * tall, Math.cos(a) * Math.cos(tip) * wide)
       c.add(new Vector3(0, 0.1 + up * 0.86, 0).add(along), along, across, (p) => new Vector3(p.x, 0.25, p.z).addScaledVector(out, 0.3), 0.72 + up * 0.28)
     }
   }
@@ -233,6 +235,84 @@ export function spray(twigs: { at: Vector3; turn: number; long: number; shade: n
     for (const tip of [0.5, -0.9]) c.add(at.clone().add(along), along, side.clone().multiplyScalar(Math.cos(tip)).addScaledVector(UP, Math.sin(tip)).multiplyScalar(long * 0.42), () => out.clone().setY(0.7), shade)
   }
   return c.geometry()
+}
+
+/** What to draw near, further off and far away: fewer cards, each of them bigger */
+export type Levels = [BufferGeometry, BufferGeometry, BufferGeometry]
+export const LEVELS = {
+  tree: (): Levels => [crown(54, 0.42), crown(22, 0.58), crown(9, 0.74)],
+  bush: (): Levels => [crown(26, 0.5), crown(11, 0.66), crown(5, 0.84)],
+  conifer: (): Levels => [conifer(13, 11), conifer(8, 8), conifer(5, 6)],
+}
+export const levelAt = (metres: number, near: number): 0 | 1 | 2 => (metres < near ? 0 : metres < near * 3 ? 1 : 2)
+const STEP = 6
+
+export interface Stand { m: Matrix4; c?: Color }
+/** Many of one plant, each drawn in the detail its distance asks for */
+export class Grove {
+  readonly meshes: InstancedMesh[]
+  private at = new Float32Array(0)
+  private colors = new Float32Array(0)
+  private count = 0
+  private levels = new Uint8Array(0)
+  private seen?: [number, number]
+
+  /** `near`: metres within which every leaf is drawn */
+  constructor(levels: Levels, material: MeshLambertMaterial, private near: number, private room: number) {
+    this.meshes = levels.map((g) => {
+      const mesh = new InstancedMesh(g, material, room)
+      mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(room * 3), 3)
+      mesh.count = 0
+      mesh.visible = false
+      mesh.frustumCulled = false // the camera's matrix is MapLibre's, not one Three can cull by
+      return mesh
+    })
+  }
+
+  plant(stands: Stand[]) {
+    this.count = Math.min(this.room, stands.length)
+    this.at = new Float32Array(this.count * 16)
+    this.colors = new Float32Array(this.count * 3).fill(1)
+    for (let i = 0; i < this.count; i++) {
+      stands[i]!.m.toArray(this.at, i * 16)
+      stands[i]!.c?.toArray(this.colors, i * 3)
+    }
+    this.levels = new Uint8Array(this.count).fill(9)
+    const seen = this.seen
+    this.seen = undefined
+    if (seen) this.view(...seen)
+  }
+
+  /** Seen from here, in the same metres as the plants: shares them out anew once one has come nearer or gone */
+  view(x: number, z: number) {
+    if (this.seen && Math.hypot(x - this.seen[0], z - this.seen[1]) < STEP) return
+    this.seen = [x, z]
+    let changed = false
+    for (let i = 0; i < this.count; i++) {
+      const l = levelAt(Math.hypot(this.at[i * 16 + 12]! - x, this.at[i * 16 + 14]! - z), this.near)
+      if (this.levels[i] !== l) changed = true
+      this.levels[i] = l
+    }
+    if (!changed && this.count) return
+    const n = [0, 0, 0]
+    for (let i = 0; i < this.count; i++) {
+      const l = this.levels[i]!
+      const to = n[l]!++
+      const mesh = this.meshes[l]!
+      mesh.instanceMatrix.array.set(this.at.subarray(i * 16, i * 16 + 16), to * 16)
+      mesh.instanceColor!.array.set(this.colors.subarray(i * 3, i * 3 + 3), to * 3)
+    }
+    this.meshes.forEach((mesh, l) => {
+      mesh.count = n[l]!
+      mesh.visible = mesh.count > 0
+      for (const a of [mesh.instanceMatrix, mesh.instanceColor!]) {
+        // Only what's in use goes to the graphics card
+        a.clearUpdateRanges()
+        a.addUpdateRange(0, mesh.count * a.itemSize)
+        a.needsUpdate = true
+      }
+    })
+  }
 }
 
 export class Foliage {

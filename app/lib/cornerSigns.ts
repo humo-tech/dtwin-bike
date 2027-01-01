@@ -137,6 +137,8 @@ export class CornerSigns {
 
   constructor(private course: Course, private loop: boolean) {
     this.posts = postsOf(course)
+    // The first lettering makes the browser find its font, which mid-ride would hold up a frame
+    for (const { metres } of this.posts) if (metres) this.face(`p${metres}`, () => plate(metres))
     // They throw lamplight back, so at night they stay easy to read
     this.unlight = onLight((l) => {
       this.bright = between(l, [0.88, 1, 0.62])
