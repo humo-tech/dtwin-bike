@@ -84,8 +84,9 @@ export class Scenery {
     this.crowns = new Grove(LEVELS.conifer(), foliage.needles, 60, MAX_TREES)
     this.rounds = new Grove(LEVELS.tree().map((g) => g.scale(2, 2, 2).translate(0, 1, 0)) as Levels, foliage.broad, 60, MAX_TREES)
     this.trunks.count = 0
+    this.trunks.castShadow = this.trunks.receiveShadow = true
     this.trunks.frustumCulled = false // they're moved about, and always near
-    this.group.add(this.trunks, ...this.crowns.meshes, ...this.rounds.meshes)
+    this.group.add(this.trunks, ...this.crowns.parts, ...this.rounds.parts)
   }
 
   /** Starts planting afresh; `follow` carries it on a little every frame, since all at once would hold one up */

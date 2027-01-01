@@ -228,6 +228,7 @@ export class Milestones {
 
     const h = pathHeading(this.course, s)
     group.rotation.y = Math.atan2(-h[0], h[1])
+    group.traverse((o) => (o.castShadow = o instanceof Mesh && !(o as InstancedMesh).isInstancedMesh))
     this.group.add(group)
     return { km, group, at: pathAt(this.course, s), height, mesh: instanced, balloons, confetti, strings: held, floats, drop: () => own.forEach((o) => o.dispose()) }
   }

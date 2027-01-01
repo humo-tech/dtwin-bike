@@ -3,6 +3,7 @@
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh } from 'three'
 import { CityMesh, ringArea, type Footprint, type Pt } from './cityMesh'
 import { cityMaterial, paintSigns } from './cityShader'
+import { CASTERS } from './light'
 import { sampleElevation } from './dem'
 import { contains, settle, share, type Building } from './footprints'
 import type { LngLat } from './geo'
@@ -12,6 +13,9 @@ import { N, vectorTile } from './tiles'
 const NEAR = 1 // tiles either side of the rider's, about 2 km each in Japan
 const FAR = 2
 const SKYLINE_M = 45
+/** How far from the rider a building may be for its shadow to matter */
+const CAST = 200
+const CELLS = 8
 /** How far tiles reach past their edges, as a share of their size */
 const BUFFER = 1 / 64
 const EQUATOR = 40_075_016.686
@@ -97,6 +101,7 @@ export class City {
     if (!t.mesh) return
     this.group.remove(t.mesh)
     t.mesh.geometry.dispose()
+    for (const c of t.mesh.children) (c as Mesh).geometry.dispose()
   }
 
   private async build(t: Tile) {
@@ -126,7 +131,8 @@ export class City {
         if (ours) all.push({ ...ours, height, base })
       }
     }
-    const found = settle(all)
+    const cellOf = (b: Building) => b.key.map((v) => Math.max(0, Math.min(CELLS - 1, Math.floor((v / layer.extent) * CELLS)))).reduce((x, y) => x + y * CELLS)
+    const found = settle(all).map((b) => ({ ...b, cell: cellOf(b) })).sort((a, b) => a.cell - b.cell)
     t.outlines = found.filter((b) => b.base < 3).map((b) => b.rings[0]!.map((p): Pt => [p[0] / layer.extent, p[1] / layer.extent]))
 
     // Ground under every middle and corner, in one go
@@ -138,6 +144,8 @@ export class City {
     const ground = spots.length ? await sampleElevation(spots, 0) : []
 
     const city = new CityMesh()
+    /** The first and last corner of what stands in each cell */
+    const cells = new Map<number, [number, number]>()
     let at = 0
     let since = performance.now()
     for (const b of found) {
@@ -156,7 +164,11 @@ export class City {
         low: Math.min(...heights),
 isCut: b.cut ? (p, q) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a] === layer.extent * k)) : undefined,
       }
+      const from = city.position.length / 3
       city.add(f)
+      const range = cells.get(b.cell)
+      if (range) range[1] = city.position.length / 3
+      else cells.set(b.cell, [from, city.position.length / 3])
       // A few milliseconds a frame, so the ride doesn't stutter
       if (performance.now() - since > 5) {
         await pause()
@@ -172,6 +184,18 @@ isCut: b.cut ? (p, q) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a]
     g.setAttribute('aInfo', new Float32BufferAttribute(city.info, 4))
     t.mesh = new Mesh(g, this.material)
     t.mesh.frustumCulled = false
+    for (const [cell, [from, to]] of cells) {
+      // A mesh a cell, on the same numbers, so that only those near by need cast their shadows
+      const part = new BufferGeometry()
+      part.setAttribute('position', g.attributes.position!)
+      part.setDrawRange(from, to - from)
+      const caster = new Mesh(part, this.material)
+      caster.layers.set(CASTERS)
+      caster.castShadow = true
+      caster.frustumCulled = false
+      caster.userData.at = [(cell % CELLS) / CELLS, Math.floor(cell / CELLS) / CELLS]
+      t.mesh.add(caster)
+    }
     this.group.add(t.mesh)
   }
 
@@ -195,6 +219,13 @@ isCut: b.cut ? (p, q) => [0, 1].some((a) => p[a] === q[a] && (p[a] === 0 || p[a]
       if (!t.mesh) continue
       t.mesh.position.set((t.x / N - mx) * metres, -altitude, (t.y / N - my) * metres)
       t.mesh.scale.set(metres / t.metres, 1, metres / t.metres)
+      // Only what may stand between the sun and the road in sight
+      const size = metres / N
+      for (const c of t.mesh.children) {
+        const x = t.mesh.position.x + c.userData.at[0] * size
+        const z = t.mesh.position.z + c.userData.at[1] * size
+        c.visible = x < CAST && z < CAST && x + size / CELLS > -CAST && z + size / CELLS > -CAST
+      }
     }
   }
 

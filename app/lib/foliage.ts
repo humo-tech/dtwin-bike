@@ -2,7 +2,7 @@
 // lit as the crown it belongs to, not as the flat thing it is, so a tree shades softly from top to bottom
 import { BufferGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, MeshLambertMaterial, RGBAFormat, SRGBColorSpace, UnsignedByteType, Vector3, type Matrix4 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { onLight } from './light'
+import { CASTERS, lightUniforms, onLight } from './light'
 
 const SIZE = 256
 const CUT = 0.5
@@ -251,6 +251,7 @@ export interface Stand { m: Matrix4; c?: Color }
 /** Many of one plant, each drawn in the detail its distance asks for */
 export class Grove {
   readonly meshes: InstancedMesh[]
+  private casters: InstancedMesh[]
   private at = new Float32Array(0)
   private colors = new Float32Array(0)
   private count = 0
@@ -259,14 +260,28 @@ export class Grove {
 
   /** `near`: metres within which every leaf is drawn */
   constructor(levels: Levels, material: MeshLambertMaterial, private near: number, private room: number) {
-    this.meshes = levels.map((g) => {
+    this.meshes = levels.map((g, l) => {
       const mesh = new InstancedMesh(g, material, room)
       mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(room * 3), 3)
       mesh.count = 0
       mesh.visible = false
+      mesh.receiveShadow = true
       mesh.frustumCulled = false // the camera's matrix is MapLibre's, not one Three can cull by
       return mesh
     })
+    // The shadows come of the next simpler shape; nobody would see those of the far ones
+    this.casters = [levels[1], levels[2]].map((g, l) => {
+      const mesh = new InstancedMesh(g, material, 0)
+      mesh.instanceMatrix = this.meshes[l]!.instanceMatrix
+      mesh.layers.set(CASTERS)
+      mesh.castShadow = true
+      mesh.frustumCulled = false
+      return mesh
+    })
+  }
+
+  get parts() {
+    return [...this.meshes, ...this.casters]
   }
 
   plant(stands: Stand[]) {
@@ -305,6 +320,8 @@ export class Grove {
     this.meshes.forEach((mesh, l) => {
       mesh.count = n[l]!
       mesh.visible = mesh.count > 0
+      const caster = this.casters[l]
+      if (caster) Object.assign(caster, { count: mesh.count, visible: mesh.visible })
       for (const a of [mesh.instanceMatrix, mesh.instanceColor!]) {
         // Only what's in use goes to the graphics card
         a.clearUpdateRanges()
@@ -331,6 +348,12 @@ export class Foliage {
     const m = new MeshLambertMaterial({ map, color: new Color(lift, lift, lift), vertexColors: true, side: DoubleSide, alphaTest: CUT, emissive: '#10302c' })
     // The back of a card is lit as its front: both are the same side of the tree
     m.onBeforeCompile = (s) => {
+      // Shaded by what stands between it and the sun, but not by its own leaves: the crown's roundness does that
+      s.uniforms.uSunDir = lightUniforms.uSunDir
+      s.vertexShader = `uniform vec3 uSunDir;\n${s.vertexShader.replace('#include <shadowmap_vertex>', `#if defined(USE_SHADOWMAP) && defined(USE_INSTANCING)
+        worldPosition.xyz += uSunDir * length(instanceMatrix[0].xyz);
+      #endif
+      #include <shadowmap_vertex>`)}`
       s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;')
     }
     this.kinds.push(m)

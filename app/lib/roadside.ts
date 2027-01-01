@@ -502,6 +502,9 @@ export class Roadside {
       const mesh = instanced(geometry, material, at.map((a) => a.m))
       if (at[0]!.c) at.forEach((a, i) => mesh.setColorAt(i, a.c!))
       group.add(mesh)
+      // Of the grass, the shadows would only flicker
+      mesh.receiveShadow = true
+      mesh.castShadow = [g.trunk, g.pole, g.drum, g.box, g.post, g.rock, g.sunflower, g.bamboo].includes(geometry)
       return mesh
     }
     const plain = (at: { m: Matrix4 }[]) => at.map(({ m }) => ({ m }))
@@ -519,7 +522,7 @@ export class Roadside {
       if (!at.length) continue
       const grove = new Grove(levels, material, near, at.length)
       grove.plant(at)
-      group.add(...grove.meshes)
+      group.add(...grove.parts)
       groves.push(grove)
     }
     add(g.rock, m.rock, stands.rock)

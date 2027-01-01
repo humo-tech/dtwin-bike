@@ -1,5 +1,5 @@
 // The ride, in Three.js: the land, all that stands on it, and the cyclist, who is always in the middle
-import { Color, DirectionalLight, HemisphereLight, Mesh, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
+import { Color, DirectionalLight, HemisphereLight, Mesh, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
 import type { Course } from './course'
 import type { LngLat } from './geo'
 import { between, blend, onLight } from './light'
@@ -11,6 +11,7 @@ import { Ground } from './ground'
 import { Labels } from './labels'
 import { Milestones } from './milestones'
 import { Road } from './road'
+import { Shadows } from './shadows'
 import { Scenery } from './scenery'
 import { Sky } from './sky'
 import { Water } from './water'
@@ -51,6 +52,9 @@ export type Stage = ReturnType<typeof buildStage>
 export function buildStage(container: HTMLElement, course: Course, loop: boolean, calm: boolean) {
   const renderer = new WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' })
   renderer.setClearColor(DARK)
+  // The soft one: in this version of Three.js PCFSoftShadowMap is only another name for it, with a warning
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = PCFShadowMap
   container.append(renderer.domElement)
   const ground = new Ground(course)
   const background = new Sky()
@@ -70,16 +74,19 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
   cyclist.root.scale.setScalar(1.35) // a little larger than life, to read from the chase camera
   const sun = new DirectionalLight('#ffd0b0', 2.4)
   const sky = new HemisphereLight('#b9b4ff', '#3a2a55', 2)
+  const toSun = new Vector3()
+  const shadows = new Shadows(sun, course.points[0]!)
+  cyclist.root.traverse((o) => (o.castShadow = o.receiveShadow = true))
   const unlight = onLight((l) => {
     sun.color.set(blend(l, ['#ffd0b0', '#fff4e0', '#a9b8ff']))
-    sun.intensity = between(l, [2.4, 3.1, 0.9])
+    sun.intensity = between(l, [2.4, 3.8, 0.9])
     // From behind the camera's side at dusk, or everything would be a silhouette
-    sun.position.set(-0.6, 0.8, 0.2).lerp(new Vector3(...l.sun).normalize(), l.day)
+    toSun.set(-0.6, 0.8, 0.2).lerp(new Vector3(...l.sun).normalize(), l.day)
     sky.color.set(blend(l, ['#b9b4ff', '#dcecff', '#7f8ccc']))
     sky.groundColor.set(blend(l, ['#3a2a55', '#8c9a70', '#1c1a38']))
-    sky.intensity = between(l, [2, 2.6, 1.3])
+    sky.intensity = between(l, [2, 2, 1.3])
   })
-  scene.add(ground.group, background.mesh, labels.group, cyclist.root, scenery.group, city.group, road.group, milestones.group, signs.group, water.group, streaks.group, sun, sky)
+  scene.add(ground.group, background.mesh, labels.group, cyclist.root, scenery.group, city.group, road.group, milestones.group, signs.group, water.group, streaks.group, sun, sun.target, sky)
 
   const fit = () => {
     const { clientWidth: w, clientHeight: h } = container
@@ -120,6 +127,7 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
       cyclist.pose(s.crank, s.wheel)
       // Yaw from -z (north) to the heading; the nose up on a climb; into the bend
       cyclist.root.rotation.set(Math.atan(s.grade / 100), Math.atan2(-s.heading[0], s.heading[1]), s.lean)
+      shadows.aim(s.at, s.altitude, s.heading, toSun, s.inside)
       camera.fov = s.fov
       camera.position.set(...s.camera)
       camera.lookAt(...s.target)
@@ -139,6 +147,7 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
       signs.dispose()
       water.dispose()
       streaks.dispose()
+      shadows.dispose()
       unlight()
       scene.traverse((o) => {
         if (o instanceof Mesh) {

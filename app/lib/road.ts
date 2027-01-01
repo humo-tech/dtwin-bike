@@ -254,6 +254,7 @@ export class Road {
       if (!at.length) continue
       const mesh = instanced(geometry, material, at)
       mesh.name = 'outside'
+      mesh.castShadow = true
       group.add(mesh)
     }
     for (let a = PAD; a <= last; a++) {
@@ -311,7 +312,12 @@ export class Road {
   }
 
   private addBridge(group: Group, { posts, piers }: BridgeParts) {
-    for (const [material, at] of [[this.dark, posts], [this.concrete, piers]] as const) if (at.length) group.add(instanced(this.box, material, at))
+    for (const [material, at] of [[this.dark, posts], [this.concrete, piers]] as const) {
+      if (!at.length) continue
+      const mesh = instanced(this.box, material, at)
+      mesh.castShadow = mesh.receiveShadow = true
+      group.add(mesh)
+    }
   }
 
   /** Whether one of the streets round about runs here, so nothing is planted on it */

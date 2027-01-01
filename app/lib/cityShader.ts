@@ -260,6 +260,7 @@ void main() {
   }
 
   // At dusk a low sun, and violet sky everywhere else
+  shade = sunlit(vFromRider, normalize(vNormal2));
   vec3 color = lit(base, normalize(vNormal2), vec3(0.15, 0.14, 0.29), vec3(0.05, 0.05, 0.10), vec3(0.62, 0.26, 0.20)) + glow * mix(byDay, 1.0, uLamp);
 
   color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / uHaze, 1.5))));

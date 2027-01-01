@@ -1,6 +1,6 @@
 // The light of the scene, and the one place it's set: dusk as the app was drawn, day, night, or between. Every
 // shader of ours shares these uniforms
-import { Color, Vector3 } from 'three'
+import { Color, Matrix4, Vector3, type DepthTexture } from 'three'
 import { haze } from './haze'
 
 /** Shares of each, adding up to 1 */
@@ -34,6 +34,9 @@ const FOG: Shades = ['#4a3058', '#b4cfe2', '#11152f']
 /** What shows at the end of a tunnel */
 export const OUTSIDE: Shades = ['#ff9a78', '#e6f3ff', '#26305e']
 
+/** The layer of what's there only to cast shadows, simpler than what's seen */
+export const CASTERS = 1
+
 export const lightUniforms = {
   /** How much of a shader's own dusk is left */
   uDusk: { value: 1 },
@@ -47,9 +50,14 @@ export const lightUniforms = {
   uGlance: { value: new Color(0.42, 0.2, 0.26) },
   uFog: { value: new Color(FOG[0]) },
   uLight: { value: new Color(OUTSIDE[0]) },
+  /** What the sun sees, from `shadows.ts`; not there yet, or in a tunnel, `uShadowOn` is 0 */
+  uShadowMap: { value: null as DepthTexture | null },
+  uShadowMatrix: { value: new Matrix4() },
+  uShadowOn: { value: 0 },
 }
 
-/** For a fragment shader: `lit` takes the shader's own dusk, and adds whatever else shines */
+/** For a fragment shader: `lit` takes the shader's own dusk, and adds whatever else shines. Where shadows fall,
+ * set `shade` to `sunlit` of the place first, in metres from the rider */
 export const LIGHT_GLSL = /* glsl */ `
 uniform float uDusk;
 uniform float uLamp;
@@ -57,8 +65,26 @@ uniform vec3 uAmbient;
 uniform vec3 uUp;
 uniform vec3 uSun;
 uniform vec3 uSunDir;
+uniform highp sampler2DShadow uShadowMap;
+uniform mat4 uShadowMatrix;
+uniform float uShadowOn;
+float shade = 1.0;
+float sunlit(vec3 p, vec3 n) {
+  if (uShadowOn < 0.5) return 1.0;
+  // Off the surface by more, the more the light only grazes it: it would shade itself in stripes
+  vec3 q = (uShadowMatrix * vec4(p + n * (0.08 + 0.3 * (1.0 - clamp(dot(n, uSunDir), 0.0, 1.0))), 1.0)).xyz;
+  // It ends softly, where nobody will notice
+  vec2 off = abs(q.xy - 0.5) * 2.0;
+  float end = smoothstep(0.86, 0.99, max(off.x, off.y));
+  if (end >= 1.0 || q.z >= 1.0) return 1.0;
+  q.z -= 0.0008;
+  vec2 texel = 1.3 / vec2(textureSize(uShadowMap, 0));
+  float sum = 0.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) sum += texture(uShadowMap, q + vec3(vec2(x, y) * texel, 0.0));
+  return mix(sum / 9.0, 1.0, end);
+}
 vec3 lit(vec3 base, vec3 n, vec3 ambient, vec3 up, vec3 sunset) {
-  float sun = max(0.0, dot(n, uSunDir));
+  float sun = max(0.0, dot(n, uSunDir)) * shade;
   float sky = max(0.0, n.y);
   return base * ((ambient + up * sky + sunset * sun) * uDusk + uAmbient + uUp * sky + uSun * sun);
 }`
@@ -83,9 +109,9 @@ export function setLight(l: Light, near = 0) {
   u.uLamp.value = 1 - l.day
   const mix = (c: Color, day: [number, number, number], night: [number, number, number]) =>
     c.setRGB(day[0] * l.day + night[0] * l.night, day[1] * l.day + night[1] * l.night, day[2] * l.day + night[2] * l.night)
-  mix(u.uAmbient.value, [0.4, 0.46, 0.58], [0.1, 0.115, 0.21])
+  mix(u.uAmbient.value, [0.29, 0.345, 0.46], [0.1, 0.115, 0.21])
   mix(u.uUp.value, [0.16, 0.17, 0.18], [0.04, 0.05, 0.09])
-  mix(u.uSun.value, [1.0, 0.92, 0.76], [0.1, 0.13, 0.22])
+  mix(u.uSun.value, [1.22, 1.12, 0.92], [0.1, 0.13, 0.22])
   // By night it's the moon
   u.uSunDir.value.set(...l.sun).normalize().lerp(MOON, l.night).normalize()
   mix(u.uGlance.value, [0.3, 0.38, 0.46], [0.07, 0.09, 0.18]).add(new Color(0.42, 0.2, 0.26).multiplyScalar(l.dusk))

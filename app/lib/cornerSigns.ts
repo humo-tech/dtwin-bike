@@ -192,6 +192,7 @@ export class CornerSigns {
       o.position.set(0, y, z)
       o.rotation.z = turn
       o.frustumCulled = false
+      o.castShadow = true
       group.add(o)
     }
     add(this.pole, this.metal, post.metres ? 0.1 : -0.6, -0.07)

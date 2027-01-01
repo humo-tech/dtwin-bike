@@ -61,6 +61,7 @@ void main() {
   vec3 base = texture2D(uPicture, vUv).rgb * 0.74 * (1.0 + rough);
   // Steep ground is barer
   base = mix(base, vec3(0.24, 0.22, 0.17), smoothstep(0.35, 0.7, 1.0 - n.y) * 0.6);
+  shade = sunlit(vFromRider, n);
   vec3 color = lit(base, n, vec3(0.09, 0.10, 0.21), vec3(0.03, 0.03, 0.07), vec3(0.34, 0.16, 0.14));
   color = mix(color, uFog, 0.96 * (1.0 - exp(-pow(d / uHaze, 1.5))));
   gl_FragColor = vec4(color, 1.0);

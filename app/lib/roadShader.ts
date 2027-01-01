@@ -171,6 +171,7 @@ void main() {
     glow += outside * uGlance * glance * 0.45 * paved * (0.6 + 0.4 * noise(vRoad * vec2(1.2, 0.4)));
   }
 
+  if (vKind.z < 1.5) shade = sunlit(vFromRider, n);
   vec3 color = lit(base, n, vec3(0.28, 0.27, 0.44), vec3(0.12, 0.11, 0.18), vec3(0.62, 0.30, 0.24)) + glow;
   // Sodium light, from a row of lamps down each side
   float along = (fract(s / ${LIGHT_GAP.toFixed(1)}) - 0.5) * ${LIGHT_GAP.toFixed(1)};
