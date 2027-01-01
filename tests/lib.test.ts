@@ -96,3 +96,16 @@ describe('FIT', () => {
     }
   })
 })
+
+it('smooths the slope at the ends as well, and keeps their heights', () => {
+  const points = Array.from({ length: 101 }, (_, i) => [139 + i * 0.0001, 35] as [number, number])
+  // 5% up, with a metre of noise
+  const raw = points.map((_, i) => i * 0.5 + Math.sin(i * 2.4))
+  const c = makeCourse({ points, step: 10, length: 1000 }, raw)
+  // The end keeps its height, noise and all: a metre out there is some 2% over the smoothing's reach
+  for (const g of c.grade) expect(Math.abs(g - 5)).toBeLessThan(2.5)
+  c.grade.slice(1).forEach((g, i) => expect(Math.abs(g - c.grade[i]!)).toBeLessThan(0.6))
+  const level = makeCourse({ points, step: 10, length: 1000 }, points.map((_, i) => i * 0.5))
+  expect(level.ele[0]).toBeCloseTo(0, 0)
+  expect(level.ele.at(-1)).toBeCloseTo(50, 0)
+})

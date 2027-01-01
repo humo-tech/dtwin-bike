@@ -5,6 +5,7 @@ import { cumulative, direction, type LngLat } from './geo'
 
 export const STEP = 10
 const MAX_GRADE = 25
+/** As strong as a moving average over 120 m, without its corners */
 const SIGMA_M = 35
 
 export interface Course {
@@ -62,17 +63,12 @@ const median5 = (v: number[]) =>
 function gaussian(v: number[], sigma: number): number[] {
   const r = Math.ceil(sigma * 3)
   const k = Array.from({ length: r * 2 + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * sigma * sigma)))
-  return v.map((_, i) => {
-    // The window shrinks evenly near the ends, so they keep their height
-    const m = Math.min(r, i, v.length - 1 - i)
-    let sum = 0
-    let weight = 0
-    for (let d = -m; d <= m; d++) {
-      sum += v[i + d]! * k[d + r]!
-      weight += k[d + r]!
-    }
-    return sum / weight
-  })
+  const last = v.length - 1
+  // Past an end the road goes on as it came, turned about the end: that keeps its height, and the
+  // slope there is smoothed like any other
+  const at = (i: number) => (i < 0 ? 2 * v[0]! - v[Math.min(last, -i)]! : i > last ? 2 * v[last]! - v[Math.max(0, 2 * last - i)]! : v[i]!)
+  const weight = k.reduce((a, b) => a + b)
+  return v.map((_, i) => k.reduce((sum, w, j) => sum + w * at(i + j - r), 0) / weight)
 }
 
 export function makeCourse(r: { points: LngLat[]; step: number; length: number }, rawEle: number[], spans: Span[] = []): Course {
