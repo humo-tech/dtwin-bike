@@ -11,12 +11,13 @@ import { keepKeys, loadKeys } from '~/lib/keys'
 import { findLandmarks } from '~/lib/landmarks'
 import { blend, DAY, DUSK, lightNow, NIGHT, OUTSIDE } from '~/lib/light'
 import { createMap, maplibregl, setAir, slimRoads } from '~/lib/map'
-import { nextSpeed } from '~/lib/physics'
+import { nextSpeed, windGrade } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { riderLayer } from '~/lib/riderLayer'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 import { lightAt } from '~/lib/sun'
 import { Voice } from '~/lib/voice'
+import { felt, FORCES, QUARTERS, windAt, type Wind } from '~/lib/wind'
 import { coachLine, type Keys } from '#shared/coachLine'
 
 const { hasServer } = useRuntimeConfig().public
@@ -31,6 +32,8 @@ const CAMERAS = {
 } as const
 /** The chase camera when speed is made the most of: low, and close behind */
 const CLOSE = { back: 8.5, up: 3.1, ahead: 12 }
+/** Row and column of each quarter, as on a map */
+const ROSE = ['1 / 2', '1 / 3', '2 / 3', '3 / 3', '3 / 2', '3 / 1', '2 / 1', '1 / 1']
 type CameraName = keyof typeof CAMERAS
 const SKIES = { dusk: { label: '夕方', light: DUSK }, day: { label: '昼', light: DAY }, night: { label: '夜', light: NIGHT }, now: { label: '現在時刻', light: undefined } }
 
@@ -58,10 +61,10 @@ const line = ref('')
 const outside = ref(OUTSIDE[0])
 const demoPower = ref(180)
 const camera = ref<CameraName>('rider')
-const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coach: true, sky: 'now' as keyof typeof SKIES })
+const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coach: true, sky: 'now' as keyof typeof SKIES, windFrom: 0, windForce: 0 })
 /** 1 at the usual 70% */
 const rush = computed(() => settings.thrill / 70)
-const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: undefined as number | undefined, speed: 0, grade: 0, s: 0, odo: 0, time: 0, lap: 1 })
+const hud = reactive({ power: 0, cadence: undefined as number | undefined, hr: undefined as number | undefined, speed: 0, grade: 0, s: 0, odo: 0, time: 0, lap: 1, wind: 0, windTurn: 0 })
 
 let map: maplibregl.Map | undefined
 let trainer: Trainer | undefined
@@ -81,6 +84,8 @@ let ready = false
 
 const course = computed<Course | undefined>(() => route.value?.course)
 const isLoop = computed(() => !!course.value && distance(course.value.points[0]!, course.value.points.at(-1)!) < 60)
+/** The wind as it meets the rider; `windTurn` is where it goes, 0 being straight ahead */
+const windName = computed(() => (Math.abs(hud.windTurn) < 50 ? '追い風' : Math.abs(hud.windTurn) > 130 ? '向かい風' : '横風'))
 const clock = computed(() => {
   const t = Math.floor(hud.time)
   return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map((v) => String(v).padStart(2, '0')).join(':')
@@ -256,6 +261,8 @@ function start(c: Course) {
   map!.addLayer(layer)
   let s = 0
   let v = 0
+  let open = 1
+  const gusts = Math.random() * 1000
   let crank = 0
   let wheel = 0
   let lean = 0
@@ -283,6 +290,13 @@ function start(c: Course) {
     // A hidden tab stops drawing: ride through short gaps in small steps, drop long ones
     let due = Math.min(real, 5)
     const grade = valueAt(c, c.grade, s)
+    // None of it gets into a tunnel
+    open += ((tunnelAt(c, s) ? 0 : 1) - open) * (1 - Math.exp(-real))
+    const blowing = windAt(settings.windFrom, settings.windForce, gusts + now / 1000)
+    const wind: Wind = [blowing[0] * open, blowing[1] * open]
+    const road = pathHeading(c, s)
+    const air = felt(wind, road)
+    const rider = { mass: settings.rider + settings.bike, crr: 0.004, cda: 0.32 }
     const live = !!trainer && now - readingAt < STALE_MS
     // What the pedals say comes before what the trainer works out
     const pedalling = pedals && now - pedals.at < STALE_MS ? pedals : undefined
@@ -296,7 +310,7 @@ function start(c: Course) {
         const dt = Math.min(due, 0.05)
         due -= dt
         if (trainer && !meter && reading.power === undefined && reading.speed !== undefined) v += ((live ? reading.speed / 3.6 : 0) - v) * Math.min(1, dt * 2)
-        else v = nextSpeed(v, power, valueAt(c, c.grade, s), dt, { mass: settings.rider + settings.bike, crr: 0.004, cda: 0.32 })
+        else v = nextSpeed(v, power, valueAt(c, c.grade, s), dt, rider, air)
         s += v * dt
         hud.odo += v * dt
         record!.climb += Math.max(0, valueAt(c, c.grade, s) / 100) * v * dt
@@ -327,7 +341,7 @@ function start(c: Course) {
       }
       if (now - gradeAt > 500) {
         gradeAt = now
-        trainer?.setGrade((grade * settings.difficulty) / 100)
+        trainer?.setGrade(((grade + windGrade(v, air, rider)) * settings.difficulty) / 100)
       }
       crank += ((cadence ?? 0) / 60) * Math.PI * 2 * real
       wheel += (v / 0.33) * real
@@ -397,13 +411,14 @@ function start(c: Course) {
     fov += (FOV + 20 * still * pace - fov) * soft(1.5)
     map!.setVerticalFieldOfView(fov)
     const roll = -lean * 0.3 * still
+    if (!calm) layer.streaks.update(Math.min(real, 0.1), wind, [heading[0] * v * Math.min(real, 0.1), heading[1] * v * Math.min(real, 0.1)], near(from, eye))
     layer.state = { visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade, camera: near(from, eye), target: near(target, sight), inside, lean, roll, crank, wheel }
     map!.jumpTo({ ...map!.calculateCameraOptionsFromTo(new maplibregl.LngLat(...from), eye, new maplibregl.LngLat(...target), sight), roll: (roll * 180) / Math.PI })
     map!.triggerRepaint()
 
     if (now - hudAt > 200) {
       hudAt = now
-      Object.assign(hud, { power: Math.round(power), cadence: cadence === undefined ? undefined : Math.round(cadence), hr: heart && now - heart.at < 5000 ? heart.bpm : undefined, speed: v * 3.6, grade, s })
+      Object.assign(hud, { power: Math.round(power), cadence: cadence === undefined ? undefined : Math.round(cadence), hr: heart && now - heart.at < 5000 ? heart.bpm : undefined, speed: v * 3.6, grade, s, wind: Math.hypot(...wind), windTurn: (Math.atan2(air.cross, -air.head) * 180) / Math.PI })
     }
   }
   frame = requestAnimationFrame(step)
@@ -503,6 +518,7 @@ onBeforeUnmount(() => {
         <div><b>{{ hud.cadence ?? '–' }}</b><small>rpm</small></div>
         <div><b>{{ hud.hr ?? '–' }}</b><small>bpm</small></div>
         <div><b>{{ hud.grade.toFixed(1) }}</b><small>% 勾配</small></div>
+        <div v-if="settings.windForce" class="wind"><b><i :style="{ rotate: `${hud.windTurn}deg` }" aria-hidden="true">↑</i>{{ hud.wind.toFixed(0) }}</b><small>m/s {{ windName }}</small></div>
         <div><b>{{ (hud.odo / 1000).toFixed(2) }}</b><small>km</small></div>
         <div><b>{{ clock }}</b><small>{{ isLoop ? `${hud.lap} 周目` : `残り ${((course.length - hud.s) / 1000).toFixed(1)} km` }}</small></div>
       </div>
@@ -559,6 +575,16 @@ onBeforeUnmount(() => {
             <button v-for="(k, name) in SKIES" :key="name" :aria-pressed="settings.sky === name" @click="settings.sky = name">{{ k.label }}</button>
           </div>
           <details>
+            <summary>風: {{ settings.windForce ? `${QUARTERS[settings.windFrom]}から ${FORCES[settings.windForce]!.label}` : 'なし' }}</summary>
+            <div class="breeze">
+              <div class="rose" role="group" aria-label="風の吹いてくる方角">
+                <button v-for="(q, i) in QUARTERS" :key="q" :style="{ gridArea: ROSE[i] }" :aria-pressed="settings.windFrom === i" @click="settings.windFrom = i">{{ q }}</button>
+              </div>
+              <p class="muted">この方角から吹く</p>
+            </div>
+            <label>強さ {{ settings.windForce }}（{{ FORCES[settings.windForce]!.label }}<template v-if="settings.windForce">、平均 {{ FORCES[settings.windForce]!.speed }} m/s</template>）<input v-model.number="settings.windForce" type="range" min="0" :max="FORCES.length - 1" step="1" /></label>
+          </details>
+          <details>
             <summary>走りの設定</summary>
             <label>勾配の再現度 {{ settings.difficulty }}%<input v-model.number="settings.difficulty" type="range" min="0" max="100" step="10" /></label>
             <label>疾走感 {{ settings.thrill }}%<input v-model.number="settings.thrill" type="range" min="0" max="100" step="10" /></label>
@@ -591,7 +617,7 @@ onBeforeUnmount(() => {
 @keyframes flash { from { opacity: 0.85; } }
 @media (prefers-reduced-motion: reduce) { .flash { display: none; } }
 p { margin: 0; }
-.stats { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 22px; padding: 8px 22px; align-items: end; white-space: nowrap; }
+.stats { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: max-content; display: flex; gap: 22px; padding: 8px 22px; align-items: end; white-space: nowrap; }
 .stats div { display: grid; justify-items: center; line-height: 1.1; }
 .stats b { font-size: 26px; font-variant-numeric: tabular-nums; min-width: 2.2ch; text-align: center; }
 .stats .hero b { font-size: 44px; color: var(--accent); min-width: 3ch; }
@@ -601,6 +627,12 @@ p { margin: 0; }
 .controls h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--ink-2); }
 .controls input[type='number'] { width: 58px; }
 .controls [aria-pressed='true'] { border-color: var(--accent); }
+/* Two figures wide at most, or the whole row would shift with every gust */
+.stats .wind { min-width: 84px; }
+.wind i { display: inline-block; font-style: normal; color: var(--accent); margin-right: 4px; transition: rotate 0.3s; }
+.rose { display: grid; grid-template: repeat(3, auto) / repeat(3, 1fr); gap: 4px; }
+.controls .rose button { margin: 0; padding: 4px 0; font-size: 12px; }
+.breeze { margin-top: 8px; }
 details label { display: block; margin-top: 8px; }
 details input[type='password'] { width: 100%; }
 details p { margin-top: 4px; }
@@ -614,7 +646,7 @@ details input[type='range'] { width: 100%; }
 .center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 22px 28px; display: grid; gap: 14px; }
 .center h2 { margin: 0; }
 /* Under the figures, where there's no room beside them */
-@media (max-width: 1240px) {
+@media (max-width: 1330px) {
   .controls { top: 100px; max-height: calc(100% - 246px); }
 }
 @media (max-width: 900px) {
