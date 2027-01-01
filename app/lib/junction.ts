@@ -110,7 +110,14 @@ const between = (a: Corner, b: Corner, t: number): Corner => ({
   in: a.in.map((v, i) => (i < b.in.length ? mix(v, b.in[i]!, t) : v)),
 })
 
-/** What's left of a face within all its bounds */
+/** Twice the area of a flat shape, in m² */
+const doubled = (c: Corner[]) => Math.abs(c.reduce((sum, { p }, i) => {
+  const q = c[(i + 1) % c.length]!.p
+  return sum + (p[0] - c[0]!.p[0]) * (q[1] - c[0]!.p[1]) - (q[0] - c[0]!.p[0]) * (p[1] - c[0]!.p[1])
+}, 0))
+
+/** What's left of a face within all its bounds; nothing, if that's but a line: a pavement of no width would have a
+ * kerb on either side of it, in the same place */
 export function clip(face: Corner[]): Corner[] {
   let out = face
   for (let k = 0; k < (face[0]?.in.length ?? 0); k++) {
@@ -128,7 +135,7 @@ export function clip(face: Corner[]): Corner[] {
     })
     if (out.length < 3) return []
   }
-  return out
+  return doubled(out) > 1e-4 ? out : []
 }
 
 const GRID = 0.6

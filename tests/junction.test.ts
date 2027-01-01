@@ -43,6 +43,17 @@ describe('a crossroads', () => {
   })
 })
 
+it('lays nothing where there is no pavement', () => {
+  const bare = surveyor([{ pts: [[-40, 0], [40, 0]], along: [0, 80], half: [3, 3], height: [[0, 0], [0, 0]], walk: [[0, 0], [0, 0]] }])
+  let some = 0
+  for (const face of facesIn([-20, -20, 20, 20], bare, () => true)) {
+    if (!face) continue
+    some++
+    expect(clip(face.map(({ p, place }) => ({ p, place, in: [place.d, place.walk - place.d] })))).toEqual([])
+  }
+  expect(some).toBeGreaterThan(100)
+})
+
 it('has no corner where a street runs on into the next piece of it', () => {
   const at = surveyor([way([[0, -50], [0, 0]]), way([[0, 0], [0, 50]])])
   expect(at([4, 0])!.d).toBeCloseTo(1)

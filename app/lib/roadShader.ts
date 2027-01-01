@@ -96,6 +96,8 @@ void main() {
   } else if (vKind.w > 3.5) {
     // x is metres from the road's edge, halfW the whole width
     float near = 1.0 - smoothstep(0.02, 0.08, max(px.x, px.y));
+    // Joints half a metre apart last further, but must be gone before they're finer than a pixel
+    float joints = 1.0 - smoothstep(0.08, 0.28, px.y);
     if (kind > 1.5) {
       vec2 c = vec2(s / 0.24, x / 0.12);
       c.x += 0.5 * mod(floor(c.y), 2.0);
@@ -113,15 +115,15 @@ void main() {
       n = normalize(mix(n, leaning(on, bump.yx * 2.4 * dome), guide));
       rough = mix(rough, 0.55, guide);
       base = mix(base, vec3(0.72, 0.50, 0.12) * (1.0 - 0.3 * near * smoothstep(0.2, 0.35, length(bump))), guide * 0.9);
-      base = mix(base, vec3(0.46, 0.45, 0.54) * (1.0 - 0.4 * (1.0 - band(fract(s / 0.6), 0.02, 0.98, px.y))), 1.0 - smoothstep(0.17, 0.19, x));
+      base = mix(base, vec3(0.46, 0.45, 0.54) * (1.0 - 0.4 * joints * (1.0 - band(fract(s / 0.6), 0.02, 0.98, px.y / 0.6))), 1.0 - smoothstep(0.17, 0.19, x));
     } else {
       // A gutter of concrete lids, then whatever is left before the walls
       float gutter = (1.0 - smoothstep(0.44, 0.46, x)) * uLids;
       vec4 map = texture2D(uAsphalt, vRoad / ${ASPHALT_M.toFixed(1)});
       n = leaning(on, (map.rg * 2.0 - 1.0) * mix(0.8, 0.25, gutter));
       rough = mix(map.b, 0.8, gutter);
-      vec3 lid = vec3(0.36, 0.35, 0.42) * (0.8 + 0.3 * hash(vec2(floor(s / 0.5), 3.0))) * (0.55 + 0.45 * band(fract(s / 0.5), 0.03, 0.97, px.y / 0.5));
-      float grate = step(fract(s / 10.0), 0.05) * band(x, 0.06, 0.38, px.x) * step(0.5, fract(s / 0.05)) * near;
+      vec3 lid = vec3(0.36, 0.35, 0.42) * (0.8 + 0.3 * mix(0.5, hash(vec2(floor(s / 0.5), 3.0)), joints)) * (1.0 - 0.45 * mix(0.08, 1.0 - band(fract(s / 0.5), 0.03, 0.97, px.y / 0.5), joints));
+      float grate = step(fract(s / 10.0), 0.05) * band(x, 0.06, 0.38, px.x) * mix(0.5, band(fract(s / 0.05), 0.5, 1.0, px.y / 0.05), 1.0 - smoothstep(0.01, 0.025, px.y)) * near;
       lid = mix(lid, vec3(0.03), grate);
       base = mix(vec3(0.17, 0.165, 0.21) * (0.75 + 0.5 * noise(vRoad * vec2(1.3, 0.6))), lid, gutter);
     }
