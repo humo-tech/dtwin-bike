@@ -25,13 +25,15 @@ const ramp = (x: number, from: number, to: number) => {
   return t * t * (3 - 2 * t)
 }
 
-/** The light there, then: morning and evening alike pass through dusk */
+/** The light there, then. The evening goes through dusk; the morning is a day of its own from sunrise on, pale gold and not red */
 export function lightAt(date: Date, place: LngLat): Light {
   const { altitude, azimuth } = sunAt(date, place)
-  const day = ramp(altitude, 3, 14)
+  const east = azimuth < 180
+  const day = east ? ramp(altitude, -4, 5) : ramp(altitude, 3, 14)
+  const dawn = east ? 1 - ramp(altitude, 10, 26) : 0
   const night = ramp(altitude, -2, -12)
   // Kept a little up, as in the dusk of our own, so walls that face it catch it
   const up = Math.max(altitude, 20) * RAD
   const sun: Light['sun'] = night === 1 ? DUSK.sun : [Math.sin(azimuth * RAD) * Math.cos(up), Math.sin(up), -Math.cos(azimuth * RAD) * Math.cos(up)]
-  return { dusk: 1 - day - night, day, night, sun }
+  return { dusk: Math.max(0, 1 - day - night), day: Math.min(day, 1 - night), night, dawn, sun }
 }

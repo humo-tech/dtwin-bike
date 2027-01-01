@@ -14,6 +14,7 @@ void main() {
 
 const fragmentShader = /* glsl */ `${LIGHT_GLSL}
 uniform float uNight;
+uniform float uDawn;
 uniform float uLand; // 1 to have the land below, as the light that comes up from it
 varying vec3 vDir;
 float hash(vec3 p) {
@@ -26,8 +27,8 @@ void main() {
   float h = max(0.0, dir.y);
   vec3 color = skyAt(dir);
   float near = max(0.0, dot(dir, uSunDir));
-  vec3 warm = mix(mix(vec3(1.0, 0.95, 0.82), vec3(1.0, 0.55, 0.30), uDusk), vec3(0.75, 0.82, 1.0), uNight);
-  color += warm * (pow(near, 6.0) * 0.10 + pow(near, 90.0) * 0.35) * (1.0 - 0.75 * uNight);
+  vec3 warm = mix(mix(mix(vec3(1.0, 0.95, 0.82), vec3(1.0, 0.80, 0.48), uDawn), vec3(1.0, 0.55, 0.30), uDusk), vec3(0.75, 0.82, 1.0), uNight);
+  color += warm * (pow(near, 6.0) * 0.10 + pow(near, 2.5) * 0.42 * uDawn + pow(near, 90.0) * 0.35) * (1.0 - 0.75 * uNight);
   color = mix(color, warm * 1.5, smoothstep(0.99975, 0.99988, near));
   vec3 cell = floor(dir * 190.0);
   float star = step(0.9975, hash(cell)) * smoothstep(0.5, 0.1, length(fract(dir * 190.0) - 0.5));
@@ -45,13 +46,14 @@ export class Sky {
     fragmentShader,
     side: BackSide,
     depthWrite: false,
-    uniforms: { ...lightUniforms, uNight: { value: 0 }, uLand: { value: 0 } },
+    uniforms: { ...lightUniforms, uNight: { value: 0 }, uDawn: { value: 0 }, uLand: { value: 0 } },
   })
   readonly mesh = new Mesh(new SphereGeometry(1, 32, 24), this.material)
   private stale = true
   private made?: WebGLRenderTarget
   private unlight = onLight((l) => {
     this.material.uniforms.uNight!.value = l.night
+    this.material.uniforms.uDawn!.value = (l.dawn ?? 0) * l.day
     this.stale = true
   })
 

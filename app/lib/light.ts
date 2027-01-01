@@ -9,12 +9,16 @@ export interface Light {
   dusk: number
   day: number
   night: number
+  /** How much of the day is early morning, 0 to 1 */
+  dawn?: number
   /** Where the sun is: east, up, south */
   sun: [number, number, number]
 }
 /** Low, from the west-north-west; and high, from the south */
 export const DUSK: Light = { dusk: 1, day: 0, night: 0, sun: [-0.9, 0.35, -0.25] }
 export const DAY: Light = { dusk: 0, day: 1, night: 0, sun: [-0.5, 0.8, 0.45] }
+/** An hour or so after sunrise: a day whose sun is low in the east, and golden */
+export const MORNING: Light = { dusk: 0, day: 1, night: 0, dawn: 1, sun: [0.86, 0.36, 0.36] }
 export const NIGHT: Light = { dusk: 0, day: 0, night: 1, sun: DUSK.sun }
 const MOON = new Vector3(0.45, 0.8, 0.4)
 
@@ -34,6 +38,8 @@ export const between = (l: Light, values: [dusk: number, day: number, night: num
 const ZENITH: Shades = ['#141a44', '#2a78d4', '#050918']
 /** The haze has this colour too, so that the land ends in the sky without a seam */
 const HORIZON: Shades = ['#f0776c', '#9fd0f8', '#27336b']
+/** Early in the morning, whatever the country */
+const EARLY = { zenith: new Color('#2f86ea'), horizon: new Color('#a9cdf2'), sun: [1.85, 1.32, 0.8], ambient: [0.2, 0.23, 0.38] } as const
 /** What shows at the end of a tunnel */
 export const OUTSIDE: Shades = ['#ff9a78', '#e6f3ff', '#26305e']
 
@@ -130,15 +136,19 @@ export function setLight(l: Light, near = 0) {
   const u = lightUniforms
   u.uDusk.value = l.dusk
   u.uLamp.value = 1 - l.day
+  const dawn = (l.dawn ?? 0) * l.day
+  const early = (day: [number, number, number], then: readonly [number, number, number]) => day.map((v, i) => v + (then[i]! - v) * (l.dawn ?? 0)) as [number, number, number]
   const mix = (c: Color, day: [number, number, number], night: [number, number, number]) =>
     c.setRGB(day[0] * l.day + night[0] * l.night, day[1] * l.day + night[1] * l.night, day[2] * l.day + night[2] * l.night)
-  mix(u.uAmbient.value, [0.2, 0.25, 0.37], [0.1, 0.115, 0.21])
+  mix(u.uAmbient.value, early([0.2, 0.25, 0.37], EARLY.ambient), [0.1, 0.115, 0.21])
   mix(u.uUp.value, [0.16, 0.17, 0.18], [0.04, 0.05, 0.09])
-  mix(u.uSun.value, [1.5, 1.37, 1.1], [0.1, 0.13, 0.22])
+  mix(u.uSun.value, early([1.5, 1.37, 1.1], EARLY.sun), [0.1, 0.13, 0.22])
   // By night it's the moon
   u.uSunDir.value.set(...l.sun).normalize().lerp(MOON, l.night).normalize()
   u.uZenith.value.set(blend(l, [ZENITH[0], air.zenith ?? ZENITH[1], ZENITH[2]]))
   u.uHorizon.value.set(blend(l, [HORIZON[0], air.horizon ?? HORIZON[1], HORIZON[2]]))
+  u.uZenith.value.lerp(EARLY.zenith, dawn)
+  u.uHorizon.value.lerp(EARLY.horizon, dawn)
   fog.color.copy(u.uHorizon.value)
   u.uLight.value.set(blend(l, OUTSIDE))
   for (const f of listeners) f(l)

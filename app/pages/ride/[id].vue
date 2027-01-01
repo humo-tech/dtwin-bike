@@ -10,7 +10,7 @@ import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
 import { keepKeys, loadKeys } from '~/lib/keys'
 import { findLandmarks } from '~/lib/landmarks'
-import { blend, DAY, DUSK, lightNow, NIGHT, OUTSIDE, setLight } from '~/lib/light'
+import { blend, DAY, DUSK, lightNow, MORNING, NIGHT, OUTSIDE, setLight } from '~/lib/light'
 import { nextSpeed, windGrade } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
@@ -40,7 +40,7 @@ const CLOSE = { back: 8.5, up: 3.1, ahead: 12 }
 /** Row and column of each quarter, as on a map */
 const ROSE = ['1 / 2', '1 / 3', '2 / 3', '3 / 3', '3 / 2', '3 / 1', '2 / 1', '1 / 1']
 type CameraName = keyof typeof CAMERAS
-const SKIES = { dusk: { label: '夕方', light: DUSK }, day: { label: '昼', light: DAY }, night: { label: '夜', light: NIGHT }, now: { label: '現在時刻', light: undefined } }
+const SKIES = { morning: { label: '朝', light: MORNING }, day: { label: '昼', light: DAY }, dusk: { label: '夕方', light: DUSK }, night: { label: '夜', light: NIGHT }, now: { label: '現在時刻', light: undefined } }
 
 const el = ref<HTMLDivElement>()
 const route = shallowRef<SavedRoute>()
@@ -635,28 +635,34 @@ onBeforeUnmount(() => {
 
         <section class="panel" aria-labelledby="view">
           <h2 id="view">表示と設定</h2>
-          <div class="row" role="group" aria-label="カメラ">
-            <button v-for="(c, k) in CAMERAS" :key="k" :aria-pressed="camera === k" @click="camera = k">{{ c.label }}</button>
-          </div>
-          <div class="row" role="group" aria-label="時間帯">
-            <button v-for="(k, name) in SKIES" :key="name" :aria-pressed="settings.sky === name" @click="settings.sky = name">{{ k.label }}</button>
-          </div>
-          <details>
-            <summary>風: {{ settings.windForce ? `${QUARTERS[settings.windFrom]}から ${FORCES[settings.windForce]!.label}` : 'なし' }}</summary>
-            <div class="breeze">
-              <div class="rose" role="group" aria-label="風の吹いてくる方角">
-                <button v-for="(q, i) in QUARTERS" :key="q" :style="{ gridArea: ROSE[i] }" :aria-pressed="settings.windFrom === i" @click="settings.windFrom = i">{{ q }}</button>
-              </div>
-              <p class="muted">この方角から吹く</p>
+          <div class="group" role="group" aria-labelledby="g-camera">
+            <h3 id="g-camera">カメラ</h3>
+            <div class="row">
+              <button v-for="(c, k) in CAMERAS" :key="k" :aria-pressed="camera === k" @click="camera = k">{{ c.label }}</button>
             </div>
-            <label>強さ {{ settings.windForce }}（{{ FORCES[settings.windForce]!.label }}<template v-if="settings.windForce">、平均 {{ FORCES[settings.windForce]!.speed }} m/s</template>）<input v-model.number="settings.windForce" type="range" min="0" :max="FORCES.length - 1" step="1" /></label>
-          </details>
-          <details>
-            <summary>走りの設定</summary>
-            <label>勾配の再現度 {{ settings.difficulty }}%<input v-model.number="settings.difficulty" type="range" min="0" max="100" step="10" /></label>
-            <label>疾走感 {{ settings.thrill }}%<input v-model.number="settings.thrill" type="range" min="0" max="100" step="10" /></label>
+            <label class="slide">疾走感 {{ settings.thrill }}%<input v-model.number="settings.thrill" type="range" min="0" max="100" step="10" /></label>
+          </div>
+          <div class="group" role="group" aria-labelledby="g-sky">
+            <h3 id="g-sky">時間帯と風</h3>
+            <div class="row times">
+              <button v-for="(k, name) in SKIES" :key="name" :aria-pressed="settings.sky === name" @click="settings.sky = name">{{ k.label }}</button>
+            </div>
+            <details>
+              <summary>風: {{ settings.windForce ? `${QUARTERS[settings.windFrom]}から ${FORCES[settings.windForce]!.label}` : 'なし' }}</summary>
+              <div class="breeze">
+                <div class="rose" role="group" aria-label="風の吹いてくる方角">
+                  <button v-for="(q, i) in QUARTERS" :key="q" :style="{ gridArea: ROSE[i] }" :aria-pressed="settings.windFrom === i" @click="settings.windFrom = i">{{ q }}</button>
+                </div>
+                <p class="muted">この方角から吹く</p>
+              </div>
+              <label>強さ {{ settings.windForce }}（{{ FORCES[settings.windForce]!.label }}<template v-if="settings.windForce">、平均 {{ FORCES[settings.windForce]!.speed }} m/s</template>）<input v-model.number="settings.windForce" type="range" min="0" :max="FORCES.length - 1" step="1" /></label>
+            </details>
+          </div>
+          <div class="group" role="group" aria-labelledby="g-ride">
+            <h3 id="g-ride">{{ canSpeak ? '負荷とコーチ' : '負荷' }}</h3>
+            <label class="slide">勾配の再現度 {{ settings.difficulty }}%<input v-model.number="settings.difficulty" type="range" min="0" max="100" step="10" /></label>
             <label v-if="canSpeak"><input v-model="settings.coach" type="checkbox" /> AI コーチの声がけ</label>
-          </details>
+          </div>
         </section>
       </div>
 
@@ -694,6 +700,15 @@ p { margin: 0; }
 .controls { position: absolute; top: 14px; left: 14px; width: 270px; max-height: calc(100% - 160px); overflow-y: auto; display: grid; gap: 8px; }
 .controls > .panel { padding: 12px; display: grid; gap: 8px; }
 .controls h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.controls, .controls > .panel, .group { grid-template-columns: minmax(0, 1fr); }
+.group { display: grid; gap: 6px; padding-top: 7px; border-top: 1px solid var(--line); }
+.group h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.group label { font-size: 13px; }
+.group .slide { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+.group .slide input { flex: 1; min-width: 0; }
+/* All five in a row */
+.group .times { flex-wrap: nowrap; gap: 4px; }
+.times button { padding: 6px 7px; font-size: 12px; white-space: nowrap; }
 .controls input[type='number'] { width: 58px; }
 .controls [aria-pressed='true'] { border-color: var(--accent); }
 /* Two figures wide at most, or the whole row would shift with every gust */

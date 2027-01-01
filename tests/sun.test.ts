@@ -23,12 +23,28 @@ describe('sun', () => {
   it('goes from night through dusk to day, and never more or less than one of them', () => {
     const at = (t: string) => lightAt(jst(`2026-03-20T${t}`), TOKYO)
     expect(at('01:00:00').night).toBe(1)
-    expect(at('05:45:00').dusk).toBeGreaterThan(0.9)
+    expect(at('17:55:00').dusk).toBeGreaterThan(0.9)
     expect(at('12:00:00').day).toBe(1)
     for (let h = 0; h < 24; h++) {
       const l = at(`${String(h).padStart(2, '0')}:20:00`)
       expect(l.dusk + l.day + l.night).toBeCloseTo(1)
       expect(l.dusk).toBeGreaterThanOrEqual(0)
+    }
+  })
+  it('has a morning that is not an evening', () => {
+    const at = (t: string) => lightAt(jst(`2026-03-20T${t}`), TOKYO)
+    const early = at('06:45:00')
+    expect(early.day).toBeGreaterThan(0.95)
+    expect(early.dawn).toBeGreaterThan(0.8)
+    expect(early.sun[0]).toBeGreaterThan(0.7) // in the east
+    expect(at('17:00:00').dawn).toBe(0)
+    expect(at('11:00:00').dawn).toBe(0)
+    // No jump as the sun comes up, nor at noon
+    for (let m = 240; m < 780; m += 5) {
+      const t = (k: number) => at(`${String(Math.floor(k / 60)).padStart(2, '0')}:${String(k % 60).padStart(2, '0')}:00`)
+      const [a, b] = [t(m), t(m + 5)]
+      expect(Math.abs(a.day - b.day)).toBeLessThan(0.2)
+      expect(Math.abs(a.dawn! - b.dawn!)).toBeLessThan(0.15)
     }
   })
   it('mixes colours', () => {

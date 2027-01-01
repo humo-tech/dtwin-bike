@@ -49,6 +49,8 @@ export interface RiderState {
   sway: number
 }
 
+/** The sun's light early in the morning */
+const GOLDEN = new Color('#ffcf8e')
 /** What's seen where the land and the sky aren't */
 const DARK = new Color('#3a1a0a')
 /** The curve darkens what's in the middle */
@@ -100,6 +102,8 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
   cyclist.root.traverse((o) => (o.castShadow = o.receiveShadow = true))
   const unlight = onLight((l) => {
     sun.color.set(blend(l, ['#ffd0b0', '#fff4e0', '#a9b8ff']))
+    const dawn = (l.dawn ?? 0) * l.day
+    sun.color.lerp(GOLDEN, dawn)
     sun.intensity = between(l, [2.4, 4.3, 0.9])
     // From behind the camera's side at dusk, or everything would be a silhouette
     toSun.set(-0.6, 0.8, 0.2).lerp(new Vector3(...l.sun).normalize(), l.day)
