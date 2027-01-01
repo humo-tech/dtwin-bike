@@ -19,7 +19,12 @@ export interface Look {
   lit: number
   slope: Vec3
   mouth: [number, number, number, number]
+  /** Metres to the carriageway of another street from the left edge, the middle and the right edge; negative on it */
+  free?: Vec3
 }
+
+const CLEAR: Vec3 = [9, 9, 9]
+export const NO_PAINT: Vec3 = [-1, -1, -1]
 
 export class Ribbon {
   private position: number[] = []
@@ -28,6 +33,7 @@ export class Ribbon {
   private kind: number[] = []
   private slope: number[] = []
   private mouth: number[] = []
+  private free: number[] = []
   private index: number[] = []
 
   vertex(p: Vec3, n: Vec3, u: number, look: Look, part: number) {
@@ -37,6 +43,7 @@ export class Ribbon {
     this.kind.push(look.half, look.kind, look.lit, part)
     this.slope.push(...look.slope)
     this.mouth.push(...look.mouth)
+    this.free.push(...(look.free ?? CLEAR))
     return this.position.length / 3 - 1
   }
 
@@ -56,9 +63,14 @@ export class Ribbon {
     }
   }
 
-  /** A flat polygon, fanned from its first corner */
-  fan(corners: Vec3[], look: Look, part: number) {
-    const v = corners.map((p) => this.vertex(p, [0, 1, 0], 0, look, part))
+  /** A flat piece of asphalt with nothing painted on it */
+  asphalt(corners: Vec3[]) {
+    // Its grain lies by the compass; and it's so wide that no wheel has left a track
+    this.face(corners.map((p) => this.vertex(p, [0, 1, 0], p[0], { s: -p[2], half: 1000, kind: 1, lit: 0, slope: [0.5, 0.5, 0.5], mouth: [60, 1, 0, 0], free: NO_PAINT }, PART.street)))
+  }
+
+  /** A flat polygon of vertices already there */
+  face(v: number[]) {
     for (let i = 2; i < v.length; i++) this.index.push(v[0]!, v[i - 1]!, v[i]!)
   }
 
@@ -72,6 +84,7 @@ export class Ribbon {
     set('aKind', this.kind, 4)
     set('aSlope', this.slope, 3)
     set('aMouth', this.mouth, 4)
+    set('aFree', this.free, 3)
     g.setIndex(this.index)
     return g
   }

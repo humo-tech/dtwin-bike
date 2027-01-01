@@ -160,6 +160,7 @@ export function mouthAt(node: Node, s: number, heading: XY, kind: Kind): Mouth |
 }
 
 export const NO_MOUTH = 60
+const CLOSE = 13
 /** For the shader: metres to the nearest mouth's edge (negative inside), whether it's ahead, what to paint, which side opens */
 export function mouthFrom(mouths: Mouth[], s: number): [number, number, number, number] {
   let out: [number, number, number, number] = [NO_MOUTH, 1, 0, 0]
@@ -168,6 +169,36 @@ export function mouthFrom(mouths: Mouth[], s: number): [number, number, number, 
     if (gap < out[0]) out = [gap, m.s >= s ? 1 : -1, m.way, m.side]
   }
   return out
+}
+/** Whether it's between two that are close, as in the middle of a divided road, where there's no room for paint */
+export function amidst(mouths: Mouth[], s: number): boolean {
+  let [ahead, behind] = [Infinity, Infinity]
+  for (const m of mouths) {
+    const gap = Math.abs(s - m.s) - m.reach
+    if (m.s >= s) ahead = Math.min(ahead, gap)
+    else behind = Math.min(behind, gap)
+  }
+  return ahead + behind < CLOSE
+}
+
+/** How a street's cross-section lies to the others: metres to their carriageways from its left edge, its middle and its
+ * right edge, and whether one that comes at an angle touches the strip `strip` metres beside it. Those on the same line don't count */
+export function freeOf(at: XY, heading: XY, half: number, others: Line[], strip = 0): { free: [number, number, number]; met: boolean } {
+  const free: [number, number, number] = [9, 9, 9]
+  let met = false
+  const spot = (x: number): XY => [at[0] + heading[1] * x, at[1] - heading[0] * x]
+  for (const l of others) {
+    const r = l.profile.width / 2
+    if (l.brunnel || l.profile.kind === 'path' || !near(l, at, r + half + strip + 9)) continue
+    const { s, d } = nearestOn(l, at)
+    if (d > r + half + strip + 9) continue
+    const dir = unit(atAlong(l, Math.max(0, s - 2)), atAlong(l, Math.min(l.along.at(-1)!, s + 2)))
+    const along = Math.abs(dir[0] * heading[0] + dir[1] * heading[1])
+    if (along > 0.9 && d < half + r * 0.5) continue
+    ;[-half, 0, half].forEach((x, k) => (free[k] = Math.min(free[k]!, nearestOn(l, spot(x)).d - r)))
+    if (strip && along < 0.94) met ||= [-1, 1].some((side) => nearestOn(l, spot(side * (half + strip / 2))).d < r + strip / 2)
+  }
+  return { free, met }
 }
 
 /** Convex hull, counter-clockwise */

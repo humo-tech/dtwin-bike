@@ -275,8 +275,8 @@ export class Roadside {
     this.material.glint.emissiveIntensity = 1.8 - 1.4 * l.day
   })
 
-  /** `from`..`to` is this stretch's own part of `rows`; `elsewhere` is the rest of the course near by; `look` colours its ribbon */
-  async build(rows: VergeRow[], from: number, to: number, lines: Line[], elsewhere: Line[], region: Region, look: (i: number) => Look, road: Material, toLocal: (p: LngLat) => XY, toLngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<{ group: Group; groves: Grove[] } | undefined> {
+  /** `corner`: the rows where another street comes in. `from`..`to` is this stretch's own part of `rows`; `elsewhere` is the rest of the course near by; `look` colours its ribbon */
+  async build(rows: VergeRow[], from: number, to: number, lines: Line[], elsewhere: Line[], corner: boolean[], region: Region, look: (i: number) => Look, road: Material, toLocal: (p: LngLat) => XY, toLngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<{ group: Group; groves: Grove[]; walk: number[][]; town: boolean[] } | undefined> {
     const edges = await walls(rows, toLocal, toLngLat)
     if (stopped()) return
     const outward = (i: number, side: Side): XY => [rows[i]!.heading[1] * side, -rows[i]!.heading[0] * side]
@@ -359,7 +359,8 @@ export class Roadside {
       const side = SIDES[k]
       const width = walk[k]!
       const kerb = (i: number) => kerbed[k]![i]!
-      const paved = (i: number) => width[i]! > 0
+      // At the corners `sideStreets.ts` lays it, round into the other street
+      const paved = (i: number) => width[i]! > 0 && !corner[i]
       const detail = (i: number): Look => ({ ...look(i), half: width[i]! })
       const n = (i: number): Vec3 => {
         const [e, m] = outward(i, side)
@@ -376,7 +377,7 @@ export class Roadside {
         let c = 0
         for (let j = Math.max(0, i - 3); j <= Math.min(rows.length - 1, i + 3); j++, c++) sum += rise[k]![j]!
         const h = sum / c
-        return !paved(i) && free(i, k) && h > 0.7 && clear[k]![i]! > 2.5 ? Math.min(3.2, h + 0.25) : 0
+        return !width[i] && !(corner[i] && town[i]) && free(i, k) && h > 0.7 && clear[k]![i]! > 2.5 ? Math.min(3.2, h + 0.25) : 0
       })
       const held = (i: number) => wall[i]! > 0
       ribbon.strip(from, to, (i) => ({ a: place(i, side, 0.5, wall[i]!), b: place(i, side, 0.4, -0.3), ua: 0, ub: wall[i]! + 0.3, n: toRoad(i) }), look, PART.wall, held)
@@ -387,7 +388,7 @@ export class Roadside {
         const seed = r.row * 2 + k
         if (r.off) continue
         const w = width[i]!
-        if (w > 2 && r.kind > 1 && r.gap > 7) {
+        if (w > 2 && r.kind > 1 && r.gap > 7 && !(corner[i] && onStreet(spot(i, side, 0.6), 3, r.at))) {
           // Planting along the kerb, a tree every so often, with gaps to cross by
           if (chance(Math.floor(r.row / 9), k + 5) < 0.62 && r.row % 9 > 0) for (const d of [0, 1]) bush(i, side, 0.55, kerb(i), seed * 3 + d)
           if (r.row % 12 === 6) {
@@ -395,7 +396,7 @@ export class Roadside {
             for (const [dx, y, size] of [[0, 4.5, 2.7], [0.3, 5.4, 2.1]] as const) stands.crown.push({ m: upright(place(i, side, 0.75 + dx, y), chance(seed, dx) * 6, size, size * 0.8, size), c: new Color().setHSL(0.41 + chance(seed, 9) * 0.06, 0.4, 0.21 + chance(seed, 8) * 0.07) })
           }
         }
-        if (region.machines && w > 0 && r.gap > 6 && chance(seed, 17) < 0.045) {
+        if (region.machines && w > 0 && !corner[i] && r.gap > 6 && chance(seed, 17) < 0.045) {
           const x = Math.min(clear[k]![i]!, w + 0.8) - 0.75
           if (x > (r.kind > 1 ? 1 : 0.15)) {
             const pair = chance(seed, 18) < 0.5 ? 2 : 1
@@ -435,7 +436,7 @@ export class Roadside {
     tufts.forEach(({ i, side, p, seed, plant }, t) => {
       const y = lie[t]!
       const tall = plant === 'tree' || plant === 'bamboo'
-      if (y < rows[i]!.height - (tall ? 6 : 2.5) || onStreet(p, tall ? 1.8 : 0.3)) return
+      if (y < rows[i]!.height - (tall ? 6 : 2.5) || onStreet(p, corner[i] && town[i] ? (rows[i]!.kind > 1 ? 3 : 1.6) : tall ? 1.8 : 0.3)) return
       const turn = chance(seed, 32) * 6.3
       const at: Vec3 = [p[0], y - 0.05, -p[1]]
       const tint = 0.75 + chance(seed, 33) * 0.6
@@ -475,7 +476,7 @@ export class Roadside {
     })
 
     // Poles down the right, and the wires from each to the next, whichever stretch that's in
-    const carries = (i: number) => region.poles && rows[i]!.row % POLE_ROWS === 0 && town[i] && rows[i]!.kind < 3 && !rows[i]!.off && !rows[i]!.open[1] && walk[1]![i]! > 0
+    const carries = (i: number) => region.poles && rows[i]!.row % POLE_ROWS === 0 && town[i] && rows[i]!.kind < 3 && !rows[i]!.off && !rows[i]!.open[1] && walk[1]![i]! > 0 && !(corner[i] && onStreet(spot(i, 1, walk[1]![i]! - 0.25), 0.4, rows[i]!.at))
     const foot = (i: number) => (rows[i]!.kind > 1 ? walk[1]![i]! - 0.25 : 0.3)
     const wires: number[] = []
     const strung = rows.map((_, i) => i).filter(carries)
@@ -545,7 +546,7 @@ export class Roadside {
       w.setAttribute('position', new Float32BufferAttribute(wires, 3))
       group.add(new LineSegments(w, m.wire))
     }
-    return { group, groves }
+    return { group, groves, walk, town }
   }
 
   dispose() {

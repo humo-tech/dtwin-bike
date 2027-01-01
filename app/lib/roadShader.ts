@@ -12,10 +12,12 @@ const vertexShader = /* glsl */ `
 attribute vec2 aRoad;  // metres right of the middle, and along the course (on a side: metres down)
 attribute vec4 aKind;  // half width, kind (0 path, 1 lane, 2 street, 3 main), lit, part (0 top, 0.25 another street's, 1 side, 2 rail, 3 handrail, 4 pavement, 5 stone wall)
 attribute vec4 aMouth; // metres to the nearest junction's edge, 1 if it's ahead, what to paint, the side it opens on
+attribute vec3 aFree;  // metres to another street's carriageway from the left edge, the middle, the right edge
 attribute vec3 aSlope; // the slope's colour
 varying vec2 vRoad;
 varying vec4 vKind;
 varying vec4 vMouth;
+varying vec3 vFree;
 varying vec3 vSlope;
 varying vec3 vNormal2;
 varying vec3 vFromRider;
@@ -23,6 +25,7 @@ void main() {
   vRoad = aRoad;
   vKind = aKind;
   vMouth = aMouth;
+  vFree = aFree;
   vSlope = aSlope;
   vNormal2 = normal;
   vec4 p = modelMatrix * vec4(position, 1.0);
@@ -48,6 +51,7 @@ uniform vec3 uLight;
 varying vec2 vRoad;
 varying vec4 vKind;
 varying vec4 vMouth;
+varying vec3 vFree;
 varying vec3 vSlope;
 varying vec3 vNormal2;
 varying vec3 vFromRider;
@@ -164,13 +168,17 @@ void main() {
     vec3 yellow = vec3(0.95, 0.60, 0.12);
     // At a junction the lines break off
     float gap = vMouth.x;
-    float mouth = (1.0 - smoothstep(-0.1, 0.1, gap)) * (vMouth.w == 0.0 || x * vMouth.w > 0.0 ? 1.0 : 0.0);
-    edge *= 1.0 - mouth;
+    // (and nothing is painted on the carriageway of another)
+    float free = mix(vFree.y, x < 0.0 ? vFree.x : vFree.z, min(1.0, abs(x) / halfW));
+    float own = smoothstep(0.0, 0.15, free);
+    float mouth = 1.0 - own;
+    edge *= own;
+    centre *= own;
     centre *= vMouth.z < 0.5 ? 1.0 : smoothstep(0.0, 0.1, gap - (vMouth.z > 1.5 ? 5.5 : 0.6));
     // Traffic keeps left: the stop line is on the half that comes up to it
     float stopAt = vMouth.z > 1.5 ? 5.5 : 0.6;
-    float stopLine = step(0.5, vMouth.z) * band(gap, stopAt, stopAt + 0.42, px.y) * step(x * vMouth.y, 0.0) * step(abs(x), halfW - 0.62);
-    float zebra = step(1.5, vMouth.z) * band(gap, 1.2, 4.2, px.y) * band(fract(x / 0.9 + 0.25), 0.0, 0.5, px.x / 0.9) * step(abs(x), halfW - 0.5);
+    float stopLine = own * step(0.5, vMouth.z) * band(gap, stopAt, stopAt + 0.42, px.y) * step(x * vMouth.y, 0.0) * step(abs(x), halfW - 0.62);
+    float zebra = own * step(1.5, vMouth.z) * band(gap, 1.2, 4.2, px.y) * band(fract(x / 0.9 + 0.25), 0.0, 0.5, px.x / 0.9) * step(abs(x), halfW - 0.5);
     float paint = max(max(edge, centre * (kind > 2.5 ? 1.0 : dash)), max(stopLine, zebra)) * worn;
     base = mix(base, centre > max(edge, max(stopLine, zebra)) && kind > 2.5 ? mix(white, yellow, uYellow) : white, paint);
     // Paint fills the hollows and is smoother
