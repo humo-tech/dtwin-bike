@@ -55,6 +55,9 @@ const c = {
   building3: '#e08fb0',
 }
 
+/** How solid the buildings are, with no course among them */
+const SOLID = 0.92
+
 const SKY = {
   'sky-color': '#141a44',
   'horizon-color': '#f0776c',
@@ -130,7 +133,7 @@ function style(): StyleSpecification {
           'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 5], 0, c.building0, 25, c.building1, 80, c.building2, 200, c.building3],
           'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 5],
           'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-          'fill-extrusion-opacity': 0.92,
+          'fill-extrusion-opacity': SOLID,
           'fill-extrusion-vertical-gradient': true,
         },
       },
@@ -197,7 +200,10 @@ export function createMap(container: HTMLElement, options: Partial<maplibregl.Ma
   })
 }
 
-/** Draws the course, coloured by slope, with a glow under it; undefined clears it */
+/** Of the course's edges: the waypoints' */
+const EDGE = '#35f0d8'
+
+/** Draws the course, coloured by slope, between bright edges; undefined clears it */
 export function showCourse(map: maplibregl.Map, course: Course | undefined) {
   const data: FeatureCollection = {
     type: 'FeatureCollection',
@@ -209,18 +215,19 @@ export function showCourse(map: maplibregl.Map, course: Course | undefined) {
         }))
       : [],
   }
+  // Buildings let it show through: lines lie on the land, so none can be drawn over them
+  map.setPaintProperty('buildings', 'fill-extrusion-opacity', course ? 0.55 : SOLID)
   const source = map.getSource<maplibregl.GeoJSONSource>('course')
   if (source) return void source.setData(data)
   map.addSource('course', { type: 'geojson', data })
   const layout = { 'line-cap': 'round', 'line-join': 'round' } as const
-  map.addLayer(
-    { id: 'course-glow', type: 'line', source: 'course', layout, paint: { 'line-color': ['get', 'color'], 'line-width': byZoom(8, 8, 14, 16, 19, 110), 'line-blur': byZoom(8, 6, 14, 12, 19, 80), 'line-opacity': 0.55 } },
-    'buildings',
-  )
-  map.addLayer(
-    { id: 'course-line', type: 'line', source: 'course', layout, paint: { 'line-color': ['get', 'color'], 'line-width': byZoom(8, 2.5, 14, 4.5, 19, 20) } },
-    'buildings',
-  )
+  // A double line: a level stretch is as pale as the roads, but nothing else on the map has edges of this colour
+  const line = (id: string, color: string | ExpressionSpecification, widths: number[], more: object = {}) =>
+    map.addLayer({ id, type: 'line', source: 'course', layout, paint: { 'line-color': color, 'line-width': byZoom(...widths), ...more } }, 'buildings')
+  line('course-glow', '#070a1c', [8, 14, 14, 26, 19, 120], { 'line-blur': byZoom(8, 5, 14, 9, 19, 50), 'line-opacity': 0.85 })
+  line('course-edge', EDGE, [8, 7.5, 14, 14, 19, 46])
+  line('course-gap', '#0b0e20', [8, 4.6, 14, 9, 19, 34])
+  line('course-line', ['get', 'color'], [8, 3, 14, 5.5, 19, 24])
 }
 
 /** While a route is being looked for: lights run from point to point. Returns its stop. */

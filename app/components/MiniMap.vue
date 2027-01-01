@@ -42,8 +42,9 @@ onMounted(() => {
   rider = new maplibregl.Marker({ element: arrow, rotationAlignment: 'map' }).setLngLat(p).setRotation(bearing()).addTo(map)
   map.once('load', () => {
     showCourse(map!, props.course)
-    // Level stretches are drawn grey, which is lost among the streets at this size
-    for (const id of ['course-line', 'course-glow']) map!.setPaintProperty(id, 'line-color', '#35f0d8')
+    // Too small for slopes and edges: one bright line
+    map!.setPaintProperty('course-edge', 'line-color', '#0b0e20')
+    map!.setPaintProperty('course-line', 'line-color', '#35f0d8')
   })
 })
 onBeforeUnmount(() => {
