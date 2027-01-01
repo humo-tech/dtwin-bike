@@ -9,11 +9,12 @@ import { courseBounds, createMap, maplibregl, showCourse, showSearch } from '~/l
 import { laidOnRoads } from '~/lib/matching'
 import { isOutline, missed, MOST, readPoints, thinned, withoutSpurs } from '~/lib/outline'
 import { findRoute } from '~/lib/routing'
-import { shelf } from '~/lib/shelf'
+import { shelf, UNDO_MS } from '~/lib/shelf'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 import { readText } from '~/lib/text'
 
 const { hasServer } = useRuntimeConfig().public
+const undoTime = `${UNDO_MS}ms`
 const VIEW_KEY = 'dtwin-bike:view'
 
 const el = ref<HTMLDivElement>()
@@ -391,22 +392,26 @@ onBeforeUnmount(() => {
       <section>
         <h2>保存したルート</h2>
         <p v-if="!savedRoutes.length" class="muted">まだありません</p>
-        <div v-for="r in savedRoutes" :key="r.id" class="line" :class="{ gone: goneRoutes.has(r.id) }">
-          <button class="item" :aria-pressed="r.id === savedId" :disabled="goneRoutes.has(r.id)" @click="open(r)">
-            <span>{{ r.name }}</span><small class="muted">{{ goneRoutes.has(r.id) ? '削除しました' : `${km(r.course.length)} km ・ ↑${r.course.climb.toFixed(0)} m` }}</small>
-          </button>
-          <button :aria-label="goneRoutes.has(r.id) ? `${r.name} を元に戻す` : `${r.name} を削除`" @click="toggleRoute(r, $event)">{{ goneRoutes.has(r.id) ? '元に戻す' : '×' }}</button>
-        </div>
+        <TransitionGroup name="row">
+          <div v-for="r in savedRoutes" :key="r.id" class="line" :class="{ gone: goneRoutes.has(r.id) }">
+            <button class="item" :aria-pressed="r.id === savedId" :disabled="goneRoutes.has(r.id)" @click="open(r)">
+              <span>{{ r.name }}</span><small class="muted">{{ goneRoutes.has(r.id) ? '削除しました' : `${km(r.course.length)} km ・ ↑${r.course.climb.toFixed(0)} m` }}</small>
+            </button>
+            <button :aria-label="goneRoutes.has(r.id) ? `${r.name} を元に戻す` : `${r.name} を削除`" @click="toggleRoute(r, $event)">{{ goneRoutes.has(r.id) ? '元に戻す' : '×' }}</button>
+          </div>
+        </TransitionGroup>
       </section>
 
       <section v-if="savedRides.length">
         <h2>走行記録</h2>
-        <div v-for="r in savedRides" :key="r.id" class="line" :class="{ gone: goneRides.has(r.id) }">
-          <button class="item" title="FIT をダウンロード" :disabled="goneRides.has(r.id)" @click="exportFit(r)">
-            <span>{{ r.name }}</span><small v-if="goneRides.has(r.id)" class="muted">削除しました</small><small v-else class="muted">{{ new Date(r.startedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' }) }} ・ {{ km(r.samples.at(-1)?.dist ?? 0) }} km ・ FIT ↓</small>
-          </button>
-          <button :aria-label="goneRides.has(r.id) ? `${r.name} の記録を元に戻す` : `${r.name} の記録を削除`" @click="toggleGone(rideList, r, $event)">{{ goneRides.has(r.id) ? '元に戻す' : '×' }}</button>
-        </div>
+        <TransitionGroup name="row">
+          <div v-for="r in savedRides" :key="r.id" class="line" :class="{ gone: goneRides.has(r.id) }">
+            <button class="item" title="FIT をダウンロード" :disabled="goneRides.has(r.id)" @click="exportFit(r)">
+              <span>{{ r.name }}</span><small v-if="goneRides.has(r.id)" class="muted">削除しました</small><small v-else class="muted">{{ new Date(r.startedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' }) }} ・ {{ km(r.samples.at(-1)?.dist ?? 0) }} km ・ FIT ↓</small>
+            </button>
+            <button :aria-label="goneRides.has(r.id) ? `${r.name} の記録を元に戻す` : `${r.name} の記録を削除`" @click="toggleGone(rideList, r, $event)">{{ goneRides.has(r.id) ? '元に戻す' : '×' }}</button>
+          </div>
+        </TransitionGroup>
         <p class="muted"><a href="https://connect.garmin.com/modern/import-data" target="_blank" rel="noopener">Garmin Connect のインポート</a>に FIT をドロップすると登録されます。</p>
       </section>
     </aside>
@@ -440,7 +445,24 @@ textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; 
 .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; max-height: 300px; overflow: auto; }
 .line { display: flex; gap: 6px; margin-bottom: 6px; }
 .line > :last-child { flex: none; }
-.gone .item span { opacity: 0.6; text-decoration: line-through; }
+/* Deleted: burning red, with a fuse for the time left to bring it back */
+.line.gone { position: relative; }
+.gone > button { border-color: rgb(255 77 94 / 55%); color: #ff8d98; animation: struck 0.45s ease-out; }
+.gone .item, .gone .item:disabled { opacity: 1; background: rgb(255 45 70 / 15%); box-shadow: inset 0 0 18px rgb(255 45 70 / 22%); }
+.gone .item span { background: linear-gradient(#ff4d5e, #ff4d5e) no-repeat 0 55% / 100% 1.5px; animation: strike 0.35s ease-out; }
+.gone .item .muted { color: #ff8d98; }
+.gone > button:last-child { background: transparent; color: #ffd9dc; font-weight: 600; }
+.gone > button:last-child:hover { background: rgb(255 45 70 / 32%); box-shadow: 0 0 14px rgb(255 45 70 / 45%); }
+.gone::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; border-radius: 2px; background: #ff4d5e; box-shadow: 0 0 8px #ff4d5e; transform-origin: left; animation: fuse v-bind(undoTime) linear forwards; pointer-events: none; }
+@keyframes struck { from { background-color: rgb(255 60 80 / 75%); box-shadow: 0 0 26px rgb(255 45 70 / 80%); } }
+@keyframes strike { from { background-size: 0 1.5px; } }
+@keyframes fuse { to { transform: scaleX(0); } }
+.row-leave-active { transition: opacity 0.3s, transform 0.3s, max-height 0.3s 0.1s, margin 0.3s 0.1s; overflow: hidden; max-height: 90px; }
+.row-leave-to { opacity: 0; transform: translateX(-24px); max-height: 0; margin: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .gone > button, .gone .item span { animation: none; }
+  .row-leave-active { transition: none; }
+}
 .item { flex: 1; text-align: left; min-width: 0; overflow-wrap: anywhere; }
 .item small { display: block; }
 .item[aria-pressed='true'] { border-color: var(--accent); }
