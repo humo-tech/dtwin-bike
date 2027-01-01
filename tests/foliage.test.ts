@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
 import { Color, Matrix4, MeshLambertMaterial } from 'three'
-import { Grove, LEVELS, conifer, crown, shrink, type Level } from '../app/lib/foliage'
+import { Grove, LEVELS, conifer, crown } from '../app/lib/foliage'
+import { HERBS } from '../app/lib/herbs'
+import { shrink, type Level } from '../app/lib/leafPaint'
 
 it('keeps as much of a leaf picture opaque in its smaller copies', () => {
   const size = 64
@@ -44,4 +46,26 @@ it('draws every plant once, in the detail its distance asks for', () => {
   grove.plant([])
   grove.view(0, 0)
   expect(drawn()).toEqual([[], [], []])
+})
+
+it('roots every herb in the ground, lit from above, with less to draw further off', () => {
+  for (const [name, { levels }] of Object.entries(HERBS)) {
+    const made = levels()
+    for (const g of made) {
+      const [p, n, uv] = [g.attributes.position!, g.attributes.normal!, g.attributes.uv!]
+      g.computeBoundingBox()
+      const { min, max } = g.boundingBox!
+      expect(Math.abs(min.y), name).toBeLessThan(0.12)
+      expect(max.y, name).toBeGreaterThan(0.45)
+      expect(Math.max(max.x, -min.x, max.z, -min.z), name).toBeLessThan(1.5)
+      for (let i = 0; i < p.count; i++) {
+        expect(n.getY(i)).toBeGreaterThan(0.2)
+        expect(uv.getX(i)).toBeGreaterThanOrEqual(0)
+        expect(uv.getY(i)).toBeLessThanOrEqual(1)
+      }
+    }
+    const size = made.map((g) => g.attributes.position!.count)
+    expect(size[1]).toBeLessThan(size[0]!)
+    expect(size[2]).toBeLessThanOrEqual(size[1]!)
+  }
 })

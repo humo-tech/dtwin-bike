@@ -1,9 +1,10 @@
 // What goes by close at hand. In town: pavements, planting, poles and wires, vending machines.
 // Out of it: grass, flowers, marker posts and stone walls. All made up, to suit the ground,
 // the streets and the buildings that are there
-import { AdditiveBlending, BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Vector3, type InstancedMesh, type Material } from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { AdditiveBlending, BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, LatheGeometry, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Vector2, Vector3, type InstancedMesh, type Material } from 'three'
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Grove, LEVELS, crown, spray, type Foliage, type Levels } from './foliage'
+import { HERBS, type Herb } from './herbs'
 import { onLight } from './light'
 import { nearestOn, type Line, type XY } from './crossroads'
 import { sampleElevation } from './dem'
@@ -86,42 +87,6 @@ async function walls(rows: VergeRow[], toLocal: (p: LngLat) => XY, toLngLat: (p:
   return out
 }
 
-/** Blades from one root, darker at the foot; one unit high */
-function tuft(blades: number, spread: number, thick: number, foot: string, tip: string, plume?: string) {
-  const position: number[] = []
-  const color: number[] = []
-  const put = (p: number[], c: string) => {
-    position.push(...p)
-    color.push(...new Color(c).toArray())
-  }
-  for (let i = 0; i < blades; i++) {
-    const a = chance(i, blades) * Math.PI * 2
-    const [cx, cz] = [Math.cos(a), Math.sin(a)]
-    const lean = spread * (0.35 + chance(i, 3))
-    const h = 0.65 + chance(i, 5) * 0.35
-    const root = [cx * spread * 0.25, 0, cz * spread * 0.25] as const
-    const top = [root[0] + cx * lean, h, root[2] + cz * lean]
-    put([root[0] - cz * thick, 0, root[2] + cx * thick], foot)
-    put([root[0] + cz * thick, 0, root[2] - cx * thick], foot)
-    put(top, tip)
-    if (!plume) continue
-    for (const [px, pz] of [[-cz, cx], [cx, cz]] as const) {
-      const low = [root[0] + cx * lean * 0.68, h * 0.7, root[2] + cz * lean * 0.68]
-      const mid = [root[0] + cx * lean * 0.9, h * 0.9, root[2] + cz * lean * 0.9]
-      const end = [top[0]! + cx * 0.08, h * 1.1, top[2]! + cz * 0.08]
-      const w = 0.035
-      put(low, plume); put([mid[0]! - px * w, mid[1]!, mid[2]! - pz * w], plume); put([mid[0]! + px * w, mid[1]!, mid[2]! + pz * w], plume)
-      put([mid[0]! - px * w, mid[1]!, mid[2]! - pz * w], plume); put(end, plume); put([mid[0]! + px * w, mid[1]!, mid[2]! + pz * w], plume)
-    }
-  }
-  const g = new BufferGeometry()
-  g.setAttribute('position', new Float32BufferAttribute(position, 3))
-  g.setAttribute('color', new Float32BufferAttribute(color, 3))
-  // Lit as the ground is, whichever way a blade faces
-  g.setAttribute('normal', new Float32BufferAttribute(position.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3))
-  return g
-}
-
 function vendingFront() {
   const c = document.createElement('canvas')
   c.width = 128
@@ -200,37 +165,56 @@ const blossom = (cards: number) =>
     return crown(cards, 0.75, i).scale(0.3, 0.3, 0.3).translate(Math.cos(i * 2.4) * r, y, Math.sin(i * 2.4) * r)
   }))
 
+const HERB_NAMES = Object.keys(HERBS) as Herb[]
+/** Metres within which each is drawn in full */
+const NEAR: Record<Herb, number> = { grass: 16, sasa: 18, fern: 18, pampas: 24, cosmos: 20, flower: 16, sunflower: 24 }
 const BAMBOO = new Color('#6fb56a')
 
-const sunflower = () => {
-  const petals = Array.from({ length: 10 }, (_, i) => white(new PlaneGeometry(0.1, 0.17).translate(0, 0.17, 0).rotateZ((i * Math.PI) / 5), '#ffc21f'))
-  const head = merged([...petals, white(new CylinderGeometry(0.11, 0.11, 0.04, 10).rotateX(Math.PI / 2), '#5a3218')]).rotateX(-0.25).translate(0, 1.02, 0.05)
-  const leaves = [0.35, 0.6].map((y, i) => white(new PlaneGeometry(0.34, 0.14).rotateX(-1.1).translate(i ? 0.18 : -0.18, y, 0), '#3f8f58'))
-  return merged([head, white(new CylinderGeometry(0.018, 0.025, 1, 5).translate(0, 0.5, 0), '#3b7f4c'), ...leaves])
+/** A cane with its joints, seen near by */
+const jointed = (h: number, sides: number) => {
+  const outline: Vector2[] = []
+  for (let y = 0; y < h; y += 0.42) {
+    const r = 0.055 - 0.02 * (y / h)
+    outline.push(new Vector2(r, y), new Vector2(r * 0.94, y + 0.37), new Vector2(r * 1.2, y + 0.4))
+  }
+  const g = new LatheGeometry(outline, sides)
+  const c = new Color()
+  const color: number[] = []
+  const p = g.attributes.position!
+  for (let i = 0; i < p.count; i++) color.push(...c.set(i % outline.length % 3 === 2 ? '#c9d0a0' : '#6f9f58').multiplyScalar(0.75 + 0.25 * Math.min(1, p.getY(i) / 2)).toArray())
+  g.setAttribute('color', new Float32BufferAttribute(color, 3))
+  return g.toNonIndexed()
+}
+
+/** A boulder, worn round, with moss where the rain stays */
+function boulder(): BufferGeometry {
+  const g = mergeVertices(new IcosahedronGeometry(0.5, 3).deleteAttribute('uv').deleteAttribute('normal'))
+  const p = g.attributes.position!
+  const color: number[] = []
+  const lump = (x: number, y: number, z: number) => Math.sin(x * 5.1 + 1.3) * Math.cos(z * 4.7 + y * 3.1) + 0.5 * Math.sin(y * 9.3 + z * 8.1) * Math.cos(x * 10.7) + 0.22 * Math.sin(x * 23 + y * 19) * Math.cos(z * 21)
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)]
+    const bump = lump(x, y, z)
+    // Split flat here and there, or it'd be a potato
+    const k = Math.min(1 + bump * 0.17, 0.5 / Math.max(0.42, Math.abs(x * 0.9 + y * 0.55) + 0.02))
+    p.setXYZ(i, x * k, y * k * 0.7, z * k * 0.85)
+  }
+  g.computeVertexNormals()
+  const n = g.attributes.normal!
+  for (let i = 0; i < p.count; i++) {
+    const moss = Math.max(0, Math.min(1, (n.getY(i) - 0.55) * 3 + lump(p.getX(i) * 2, 1, p.getZ(i) * 2) * 0.6))
+    const grain = 0.85 + 0.3 * chance(i, 77)
+    color.push(grain * (1 - moss * 0.35), grain * (1 + moss * 0.45), grain * (1 - moss * 0.5))
+  }
+  g.setAttribute('color', new Float32BufferAttribute(color, 3))
+  return g
 }
 
 export class Roadside {
   private front = vendingFront()
   private light = pool()
   private geometry = {
-    grass: tuft(11, 0.55, 0.04, '#1b4a45', '#7fd0a0'),
-    pampas: tuft(6, 0.3, 0.012, '#24443c', '#8f8f6a', '#ffd9c0'),
-    flower: mergeGeometries([
-      tuft(5, 0.4, 0.02, '#0d2a2b', '#3f8468'),
-      ...[0, 1, 2, 3].map((i) => white(new IcosahedronGeometry(0.11, 0).translate(Math.cos(i * 1.9) * 0.3, 0.75 + chance(i) * 0.25, Math.sin(i * 1.9) * 0.3), '#ffffff')).map((g) => {
-        g.deleteAttribute('uv')
-        return g
-      }),
-    ]),
-    sasa: tuft(9, 0.6, 0.085, '#1c5140', '#a5cf86'),
-    fern: tuft(12, 1.05, 0.075, '#1d4a34', '#74b86a'),
-    cosmos: merged([
-      tuft(5, 0.3, 0.014, '#1c4a38', '#5fa070'),
-      ...[0, 1, 2, 3, 4].map((i) => white(new CylinderGeometry(0.1, 0.03, 0.045, 7).rotateX(0.5).translate(Math.cos(i * 2.4) * 0.26, 0.8 + chance(i, 12) * 0.3, Math.sin(i * 2.4) * 0.26), '#ffffff')),
-    ]),
-    sunflower: sunflower(),
-    bamboo: canes(),
-    rock: new IcosahedronGeometry(0.5, 0).scale(1, 0.62, 0.8),
+    rock: boulder(),
     trunk: new CylinderGeometry(0.07, 0.11, 3.6, 7).translate(0, 1.8, 0),
     pole: mergeGeometries([
       new CylinderGeometry(0.11, 0.17, 9.6, 10).translate(0, 4.8, 0),
@@ -248,6 +232,8 @@ export class Roadside {
     glow: new PlaneGeometry(4.4, 4.4).rotateX(-Math.PI / 2).translate(0, 0.03, 1.1),
   }
   private leaves = {
+    ...(Object.fromEntries(HERB_NAMES.map((k) => [k, HERBS[k].levels()])) as Record<Herb, Levels>),
+    cane: [merged(CANES.map(({ x, z, h }) => jointed(h, 9).translate(x, 0, z))), canes(), canes()] as Levels,
     bamboo: [22, 11, 6].map(bambooLeaves) as Levels,
     blossom: [8, 4, 3].map(blossom) as Levels,
     bush: LEVELS.bush(),
@@ -255,7 +241,7 @@ export class Roadside {
   }
   private material = {
     blades: new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, emissive: '#16343a', emissiveIntensity: 0.55 }),
-    rock: new MeshStandardMaterial({ roughness: 0.95, flatShading: true, emissive: '#10302c', emissiveIntensity: 0.5 }),
+    rock: new MeshStandardMaterial({ roughness: 0.95, vertexColors: true, emissive: '#10302c', emissiveIntensity: 0.5 }),
     wood: new MeshStandardMaterial({ color: '#4a3a55', roughness: 0.9 }),
     concrete: new MeshStandardMaterial({ color: '#8d879f', roughness: 0.9 }),
     white: new MeshStandardMaterial({ color: '#e8e6f5', roughness: 0.6, emissive: '#8a86a8', emissiveIntensity: 0.3 }),
@@ -420,7 +406,8 @@ export class Roadside {
             const wild = pick(patch, chance(seed, 95 + q))
             const plant = region.instead[wild] ?? wild
             const tall = plant === 'tree' || plant === 'bamboo'
-            const stout = plant === 'hydrangea' || plant === 'rock' ? 0.55 : 0
+            // Broad ones keep their leaves out of a wall
+            const stout = plant === 'hydrangea' || plant === 'rock' ? 0.55 : held(i) && !tall ? 0.45 : 0
             const x = (w ? w + 0.3 : held(i) ? 1 : 0.35) + stout + (tall ? 2.6 + chance(seed, 60 + q) * 6 : chance(seed, 60 + q) ** 1.8 * 5.5)
             // Grown trees want room, and fewer of them
             if (x > clear[k]![i]! - (tall ? 1.8 : 0.2 + stout) || (tall && (town[i] || r.row % 2))) continue
@@ -450,8 +437,8 @@ export class Roadside {
       const one = (...of: string[]) => new Color(of[Math.floor(chance(seed, 36) * of.length)]!)
       switch (plant) {
         case 'pampas': return stand(upright(at, turn, 1.3 + r * 0.8), shade)
-        case 'flower': return stand(upright(at, turn, 0.45 + r * 0.2), one('#ff8fc0', '#ffe27a', '#c9b8ff'))
-        case 'cosmos': return stand(upright(at, turn, 0.75 + r * 0.45), one('#ff7fb5', '#ff7fb5', '#ffd3e6', '#ffffff', '#d8447f'))
+        case 'flower': return stand(upright(at, turn, 0.5 + r * 0.25), shade)
+        case 'cosmos': return stand(upright(at, turn, 0.75 + r * 0.45), shade)
         case 'sasa': return stand(upright(at, turn, 0.8 + r * 0.5, 0.5 + r * 0.5), shade)
         case 'fern': return stand(upright(at, turn, 0.6 + r * 0.5, 0.35 + r * 0.25), shade)
         case 'rock': return stand(upright(at, turn, 0.5 + r * r * 1.3), new Color().setHSL(0.7, 0.08, 0.26 + chance(seed, 37) * 0.14))
@@ -511,25 +498,24 @@ export class Roadside {
       const mesh = instanced(geometry, material, at.map((a) => a.m))
       if (at[0]!.c) at.forEach((a, i) => mesh.setColorAt(i, a.c!))
       group.add(mesh)
-      // Of the grass, the shadows would only flicker
       mesh.receiveShadow = true
-      mesh.castShadow = [g.trunk, g.pole, g.drum, g.box, g.post, g.rock, g.sunflower, g.bamboo].includes(geometry)
+      mesh.castShadow = [g.trunk, g.pole, g.drum, g.box, g.post, g.rock].includes(geometry)
       return mesh
     }
     const plain = (at: { m: Matrix4 }[]) => at.map(({ m }) => ({ m }))
-    add(g.grass, m.blades, stands.grass)
-    add(g.pampas, m.blades, stands.pampas)
-    for (const k of ['flower', 'cosmos', 'sasa', 'fern', 'sunflower', 'bamboo'] as const) add(g[k], m.blades, stands[k])
     const f = this.foliage
     const groves: Grove[] = []
-    for (const [levels, material, near, at] of [
+    for (const [levels, material, near, at, casts = true] of [
+      // Of the grass, the shadows would only flicker
+      ...HERB_NAMES.filter((k) => stands[k].length).map((k) => [this.leaves[k], f.herb(k), NEAR[k], stands[k], k === 'sunflower'] as const),
+      [this.leaves.cane, m.blades, 30, stands.bamboo],
       [this.leaves.bamboo, f.bamboo, 45, stands.bamboo.map(({ m, c }) => ({ m, c: BAMBOO.clone().multiply(c!) }))],
       [this.leaves.blossom, f.florets, 22, stands.blossom],
       [this.leaves.bush, f.broad, 28, stands.bush],
       [this.leaves.crown, f.broad, 50, stands.crown],
     ] as const) {
       if (!at.length) continue
-      const grove = new Grove(levels, material, near, at.length)
+      const grove = new Grove(levels, material, near, at.length, casts)
       grove.plant(at)
       group.add(...grove.parts)
       groves.push(grove)

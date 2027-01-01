@@ -1,101 +1,10 @@
 // Leaves: cards with a cluster of them painted on, cut out by their alpha, round a dark heart. Every card is
 // lit as the crown it belongs to, not as the flat thing it is, so a tree shades softly from top to bottom
-import { BufferGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, MeshLambertMaterial, RGBAFormat, SRGBColorSpace, UnsignedByteType, Vector3, type Matrix4 } from 'three'
+import { BufferGeometry, Color, ConeGeometry, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, MeshLambertMaterial, Vector3, type DataTexture, type Matrix4 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { HERBS, type Herb } from './herbs'
+import { CUT, SIZE, chance, grey, leaf, paint } from './leafPaint'
 import { CASTERS, lightUniforms, onLight } from './light'
-
-const SIZE = 256
-const CUT = 0.5
-
-/** A steady pseudo-random number in 0..1 */
-const chance = (a: number, b = 0) => {
-  const x = Math.sin(a * 127.1 + b * 311.7 + 7.3) * 43758.5453
-  return x - Math.floor(x)
-}
-
-export interface Level { data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number }
-const covered = (data: Uint8ClampedArray, scale = 1) => {
-  let n = 0
-  for (let i = 3; i < data.length; i += 4) if (data[i]! * scale >= CUT * 255) n++
-  return n / (data.length / 4)
-}
-/** Smaller and smaller copies. Plain averages thin out, and trees would go bald in the distance: each
- * copy's alpha is raised until as much of it is leaf as in the first */
-export function shrink(first: Level): Level[] {
-  const want = covered(first.data)
-  const out = [first]
-  for (let from = first; from.width > 1;) {
-    const w = from.width / 2
-    const data = new Uint8ClampedArray(w * w * 4)
-    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 4; c++) {
-      const at = (dx: number, dy: number) => from.data[((y * 2 + dy) * from.width + x * 2 + dx) * 4 + c]!
-      data[(y * w + x) * 4 + c] = (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4
-    }
-    from = { data, width: w, height: w }
-    out.push(from)
-  }
-  return out.map((l, i) => {
-    if (!i) return l
-    let [low, high] = [0.25, 8]
-    for (let k = 0; k < 12; k++) {
-      const mid = (low + high) / 2
-      if (covered(l.data, mid) < want) low = mid
-      else high = mid
-    }
-    const data = l.data.slice()
-    for (let j = 3; j < data.length; j += 4) data[j] = data[j]! * high
-    return { ...l, data }
-  })
-}
-
-type Pen = CanvasRenderingContext2D
-/** Painted twice, in colour on a plain ground and as a mask: a canvas forgets the colour of what's clear,
- * and the leaves would get dark rims */
-function paint(draw: (x: Pen, ink: (c: string) => string) => void): DataTexture {
-  const layer = (ground: string, ink: (c: string) => string) => {
-    const c = document.createElement('canvas')
-    c.width = c.height = SIZE
-    const x = c.getContext('2d', { willReadFrequently: true })!
-    x.fillStyle = ground
-    x.fillRect(0, 0, SIZE, SIZE)
-    draw(x, ink)
-    return x.getImageData(0, 0, SIZE, SIZE).data
-  }
-  const data = new Uint8ClampedArray(layer('#9a9a90', (c) => c))
-  const mask = layer('#000000', () => '#ffffff')
-  for (let i = 0; i < data.length; i += 4) data[i + 3] = mask[i]!
-  const levels = shrink({ data, width: SIZE, height: SIZE })
-  const t = new DataTexture(data, SIZE, SIZE, RGBAFormat, UnsignedByteType)
-  t.mipmaps = levels as unknown as typeof t.mipmaps
-  t.generateMipmaps = false
-  t.magFilter = LinearFilter
-  t.minFilter = LinearMipmapLinearFilter
-  t.colorSpace = SRGBColorSpace
-  t.anisotropy = 4
-  t.needsUpdate = true
-  return t
-}
-
-const grey = (v: number, warm = 0) => `rgb(${Math.round(v + warm)} ${Math.round(v + warm * 0.6)} ${Math.round(v - warm)})`
-
-function leaf(x: Pen, ink: (c: string) => string, px: number, py: number, turn: number, long: number, wide: number, tone: number, warm: number) {
-  x.save()
-  x.translate(px, py)
-  x.rotate(turn)
-  x.fillStyle = ink(grey(tone, warm))
-  x.beginPath()
-  x.moveTo(0, 0)
-  x.bezierCurveTo(long * 0.25, -wide, long * 0.7, -wide * 0.8, long, 0)
-  x.bezierCurveTo(long * 0.7, wide * 0.8, long * 0.25, wide, 0, 0)
-  x.fill()
-  // One half catches more light than the other
-  x.fillStyle = ink(grey(tone * 0.84, warm))
-  x.beginPath()
-  x.moveTo(0, 0)
-  x.bezierCurveTo(long * 0.25, wide, long * 0.7, wide * 0.8, long, 0)
-  x.fill()
-  x.restore()
-}
 
 /** A bunch of broad leaves, the lower ones darker */
 const broad = () => paint((x, ink) => {
@@ -108,7 +17,7 @@ const broad = () => paint((x, ink) => {
   }
 })
 
-/** A twig from the left edge with needles, or the long leaves of bamboo, down both its sides */
+/** A twig from the left edge with needles down both its sides */
 const twig = (n: number, long: number, wide: number, lean: number) => paint((x, ink) => {
   x.strokeStyle = ink('#70685c')
   x.lineWidth = 4
@@ -121,6 +30,30 @@ const twig = (n: number, long: number, wide: number, lean: number) => paint((x, 
     const side = i % 2 ? 1 : -1
     const l = long * (1 - t * 0.55) * (0.75 + chance(i, 11) * 0.35)
     leaf(x, ink, t * SIZE * 0.84, SIZE / 2, side * lean * (1 - t * 0.75) * (0.8 + chance(i, 12) * 0.4), l, wide, 140 + chance(i, 13) * 100, chance(i, 14) * 12)
+  }
+})
+
+/** A twig of bamboo from the left edge: its long leaves hang in hands of four or five */
+const hands = () => paint((x, ink) => {
+  const line = (x0: number, y0: number, x1: number, y1: number, wide: number) => {
+    x.strokeStyle = ink('#8a8468')
+    x.lineWidth = wide
+    x.beginPath()
+    x.moveTo(x0, y0)
+    x.lineTo(x1, y1)
+    x.stroke()
+  }
+  line(0, SIZE / 2, SIZE * 0.72, SIZE / 2, 3)
+  for (let i = 0; i < 9; i++) {
+    const t = 0.1 + (i / 8) * 0.64
+    const side = i === 8 ? 0 : i % 2 ? 1 : -1
+    const [px, py] = [(t + 0.07 * Math.abs(side)) * SIZE, SIZE / 2 + side * (20 + chance(i, 15) * 34)]
+    line(t * SIZE, SIZE / 2, px, py, 2)
+    for (let k = 0; k < 5; k++) {
+      const turn = side * 0.75 + (k - 2) * 0.42 + (chance(i, k + 16) - 0.5) * 0.3
+      const long = Math.min(58 + chance(i, k + 22) * 30, (SIZE - 3 - px) / Math.max(0.1, Math.cos(turn)))
+      leaf(x, ink, px, py, turn, long, 8.5, 135 + chance(i, k + 28) * 100, chance(i, k + 34) * 16)
+    }
   }
 })
 
@@ -259,7 +192,7 @@ export class Grove {
   private seen?: [number, number]
 
   /** `near`: metres within which every leaf is drawn */
-  constructor(levels: Levels, material: MeshLambertMaterial, private near: number, private room: number) {
+  constructor(levels: Levels, material: MeshLambertMaterial, private near: number, private room: number, casts = true) {
     this.meshes = levels.map((g, l) => {
       const mesh = new InstancedMesh(g, material, room)
       mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(room * 3), 3)
@@ -270,7 +203,7 @@ export class Grove {
       return mesh
     })
     // The shadows come of the next simpler shape; nobody would see those of the far ones
-    this.casters = [levels[1], levels[2]].map((g, l) => {
+    this.casters = (casts ? [levels[1], levels[2]] : []).map((g, l) => {
       const mesh = new InstancedMesh(g, material, 0)
       mesh.instanceMatrix = this.meshes[l]!.instanceMatrix
       mesh.layers.set(CASTERS)
@@ -314,8 +247,10 @@ export class Grove {
       const l = this.levels[i]!
       const to = n[l]!++
       const mesh = this.meshes[l]!
-      mesh.instanceMatrix.array.set(this.at.subarray(i * 16, i * 16 + 16), to * 16)
-      mesh.instanceColor!.array.set(this.colors.subarray(i * 3, i * 3 + 3), to * 3)
+      // By hand: there are thousands of them, and a view of each would be thrown away at once
+      const [matrix, color] = [mesh.instanceMatrix.array, mesh.instanceColor!.array]
+      for (let k = 0; k < 16; k++) matrix[to * 16 + k] = this.at[i * 16 + k]!
+      for (let k = 0; k < 3; k++) color[to * 3 + k] = this.colors[i * 3 + k]!
     }
     this.meshes.forEach((mesh, l) => {
       mesh.count = n[l]!
@@ -336,12 +271,23 @@ export class Foliage {
   private kinds: MeshLambertMaterial[] = []
   readonly broad = this.make(broad(), 1.75)
   readonly needles = this.make(twig(64, 104, 6, 1.15), 2.3)
-  readonly bamboo = this.make(twig(15, 120, 11, 0.95), 1.2)
+  readonly bamboo = this.make(hands(), 1.35)
   readonly florets = this.make(florets(), 1.5)
+  private herbs = new Map<Herb, MeshLambertMaterial>()
+  private glow = 0
   private unlight = onLight((l) => {
     // Lit up at dusk; by day the sun does it
-    for (const m of this.kinds) m.emissiveIntensity = 0.5 * (l.dusk + l.night * 0.5)
+    this.glow = 0.5 * (l.dusk + l.night * 0.5)
+    for (const m of this.kinds) m.emissiveIntensity = this.glow
   })
+
+  /** Painted when it's first wanted: not every ride has them all */
+  herb(kind: Herb): MeshLambertMaterial {
+    let m = this.herbs.get(kind)
+    if (!m) this.herbs.set(kind, (m = this.make(HERBS[kind].picture(), 1)))
+    m.emissiveIntensity = this.glow
+    return m
+  }
 
   /** `lift` makes up for what the picture and the shade take away */
   private make(map: DataTexture, lift: number): MeshLambertMaterial {
