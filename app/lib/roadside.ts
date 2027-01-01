@@ -8,6 +8,7 @@ import { onLight } from './light'
 import { nearestOn, type Line, type XY } from './crossroads'
 import { sampleElevation } from './dem'
 import type { LngLat } from './geo'
+import { kerbs, pavementRoom } from './pavement'
 import { PART, Ribbon, type Look, type Vec3 } from './ribbon'
 import { instanced } from './sideStreets'
 import { N, breathe, tilesRound, vectorTile } from './tiles'
@@ -273,8 +274,8 @@ export class Roadside {
     this.material.glint.emissiveIntensity = 1.8 - 1.4 * l.day
   })
 
-  /** `from`..`to` is this stretch's own part of `rows`; `look` colours its ribbon */
-  async build(rows: VergeRow[], from: number, to: number, lines: Line[], look: (i: number) => Look, road: Material, toLocal: (p: LngLat) => XY, toLngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<{ group: Group; groves: Grove[] } | undefined> {
+  /** `from`..`to` is this stretch's own part of `rows`; `elsewhere` is the rest of the course near by; `look` colours its ribbon */
+  async build(rows: VergeRow[], from: number, to: number, lines: Line[], elsewhere: Line[], look: (i: number) => Look, road: Material, toLocal: (p: LngLat) => XY, toLngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<{ group: Group; groves: Grove[] } | undefined> {
     const edges = await walls(rows, toLocal, toLngLat)
     if (stopped()) return
     const outward = (i: number, side: Side): XY => [rows[i]!.heading[1] * side, -rows[i]!.heading[0] * side]
@@ -288,7 +289,7 @@ export class Roadside {
       const [e, n] = spot(i, side, x)
       return [e, rows[i]!.height + y, -n]
     }
-    const beside = lines.map((l) => ({ l, half: l.profile.width / 2 }))
+    const beside = [...lines, ...elsewhere].map((l) => ({ l, half: l.profile.width / 2 }))
     const onStreet = (p: XY, m: number, but?: XY) =>
       beside.some(({ l, half }) => {
         const r = half + m
@@ -318,7 +319,7 @@ export class Roadside {
     const free = (i: number, k: 0 | 1) => !rows[i]!.off && !rows[i]!.open[k] && !taken[k]![i]
     /** Width of the pavement, 0 for none */
     const walk = ([0, 1] as const).map((k) => {
-      const raw = rows.map((r, i) => (town[i] && r.kind > 0 && free(i, k) && Math.abs(rise[k]![i]!) < 1.1 ? Math.min(r.kind > 1 ? 2.6 : 1.3, clear[k]![i]! - 0.1) : 0))
+      const raw = rows.map((r, i) => (town[i] && r.kind > 0 && free(i, k) && Math.abs(rise[k]![i]!) < 1.1 ? pavementRoom(rows, i, SIDES[k], Math.min(r.kind > 1 ? 2.6 : 1.3, clear[k]![i]! - 0.1), lines, elsewhere) : 0))
       return raw.map((w, i) => {
         if (w <= 0) return 0
         let sum = 0
@@ -332,7 +333,7 @@ export class Roadside {
         return even > 0.5 ? even : 0
       })
     })
-    const kerb = (i: number) => (rows[i]!.kind > 1 ? 0.15 : 0)
+    const kerbed = walk.map((w) => kerbs(w, (i) => (rows[i]!.kind > 1 ? 0.15 : 0)))
 
     const ribbon = new Ribbon()
     const stands: Record<Exclude<Plant, 'hydrangea' | 'tree'> | 'blossom' | 'bush' | 'crown' | 'trunk' | 'pole' | 'drum' | 'post' | 'machine' | 'base', { m: Matrix4; c?: Color }[]> = { grass: [], pampas: [], flower: [], cosmos: [], sasa: [], fern: [], sunflower: [], bamboo: [], rock: [], blossom: [], bush: [], crown: [], trunk: [], pole: [], drum: [], post: [], machine: [], base: [] }
@@ -356,6 +357,7 @@ export class Roadside {
       await breathe()
       const side = SIDES[k]
       const width = walk[k]!
+      const kerb = (i: number) => kerbed[k]![i]!
       const paved = (i: number) => width[i]! > 0
       const detail = (i: number): Look => ({ ...look(i), half: width[i]! })
       const n = (i: number): Vec3 => {
