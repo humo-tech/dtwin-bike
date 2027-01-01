@@ -52,7 +52,7 @@ export class Labels {
       else {
         const { map, wide } = write(name.text)
         // The same size on the screen however far
-        const sprite = new Sprite(new SpriteMaterial({ map, sizeAttenuation: false, depthWrite: false, transparent: true }))
+        const sprite = new Sprite(new SpriteMaterial({ map, sizeAttenuation: false, depthWrite: false, transparent: true, fog: false }))
         sprite.material.color.setScalar(this.bright)
         sprite.center.set(0.5, 0)
         sprite.scale.set(0.018 * wide, 0.018, 1)

@@ -7,6 +7,7 @@ import { City } from './city'
 import { buildCyclist } from './cyclist'
 import { CornerSigns } from './cornerSigns'
 import { Foliage } from './foliage'
+import { fog, haze } from './haze'
 import { Ground } from './ground'
 import { Labels } from './labels'
 import { Milestones } from './milestones'
@@ -87,6 +88,7 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
   const water = new Water()
   const streaks = new WindStreaks()
   const scene = new Scene()
+  scene.fog = fog
   const camera = new PerspectiveCamera(37, 1, 0.3, 60_000)
   const cyclist = buildCyclist()
   cyclist.root.rotation.order = 'YXZ'
@@ -135,6 +137,8 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
       cyclist.root.visible = s.visible
       for (const o of [ground, scenery, city, milestones, signs, water, labels]) o.group.visible = !s.inside
       background.mesh.visible = !s.inside
+      // A tunnel's air is clear
+      fog.density = s.inside ? 0 : 1 / haze.value
       ground.follow(s.at, s.altitude)
       labels.follow(s.at, s.altitude)
       scenery.follow(s.at, s.altitude)

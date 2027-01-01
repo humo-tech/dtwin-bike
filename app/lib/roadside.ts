@@ -262,7 +262,7 @@ export class Roadside {
     glint: new MeshStandardMaterial({ color: '#ffb27a', emissive: '#ff8a4c', emissiveIntensity: 1.8 }),
     body: new MeshStandardMaterial({ roughness: 0.4, emissive: '#30305a', emissiveIntensity: 0.4 }),
     face: new MeshBasicMaterial({ map: this.front }),
-    glow: new MeshBasicMaterial({ map: this.light, transparent: true, opacity: 0.13, blending: AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    glow: new MeshBasicMaterial({ map: this.light, transparent: true, opacity: 0.13, blending: AdditiveBlending, fog: false, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     wire: new LineBasicMaterial({ color: '#0c0d1c' }),
   }
 

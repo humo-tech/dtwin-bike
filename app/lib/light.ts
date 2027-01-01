@@ -1,7 +1,7 @@
 // The light of the scene, and the one place it's set: dusk as the app was drawn, day, night, or between. Every
 // shader of ours shares these uniforms
 import { Color, Matrix4, Vector3, type DepthTexture } from 'three'
-import { haze } from './haze'
+import { fog, haze } from './haze'
 import type { Region } from './region'
 
 /** Shares of each, adding up to 1 */
@@ -122,9 +122,10 @@ export function setAir(of: Region['air']) {
   setLight(current, nearness)
 }
 
-/** `near` is how close the haze comes: 0 for hardly, 1 for a few hundred metres, and beyond */
+/** `near` is how close the haze comes: 0 for some way off, 1 for a hundred metres or two, and beyond */
 export function setLight(l: Light, near = 0) {
-  haze.value = 1900 * 0.34 ** near
+  haze.value = 480 * 0.34 ** near
+  fog.density = 1 / haze.value
   current = l
   nearness = near
   const u = lightUniforms
@@ -140,6 +141,7 @@ export function setLight(l: Light, near = 0) {
   u.uZenith.value.set(blend(l, [ZENITH[0], air.zenith ?? ZENITH[1], ZENITH[2]]))
   u.uHorizon.value.set(blend(l, [HORIZON[0], air.horizon ?? HORIZON[1], HORIZON[2]]))
   u.uFog.value.set(blend(l, [FOG[0], air.fog ?? FOG[1], FOG[2]]))
+  fog.color.copy(u.uFog.value)
   u.uLight.value.set(blend(l, OUTSIDE))
   for (const f of listeners) f(l)
 }
