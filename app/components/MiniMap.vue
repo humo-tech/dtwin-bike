@@ -35,6 +35,7 @@ onMounted(() => {
   const p = pointAt(props.course, props.at)
   // The big map behind it carries the attribution
   map = createMap(el.value!, { center: p, zoom: 14.8, bearing: bearing(), interactive: false, attributionControl: false }, true)
+  map.addControl(new maplibregl.ScaleControl({ maxWidth: 70 }), 'bottom-left')
   const arrow = document.createElement('div')
   arrow.className = 'minimap-rider'
   rider = new maplibregl.Marker({ element: arrow, rotationAlignment: 'map' }).setLngLat(p).setRotation(bearing()).addTo(map)

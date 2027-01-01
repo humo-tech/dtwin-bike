@@ -387,6 +387,8 @@ onMounted(async () => {
   map = createMap(el.value!, view)
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
   map.addControl(new maplibregl.GeolocateControl({}), 'top-right')
+  // The panels cover the other corners
+  map.addControl(new maplibregl.ScaleControl({ maxWidth: 110 }), 'top-right')
   map.on('click', (ev) => edit([...waypoints.value, [ev.lngLat.lng, ev.lngLat.lat]]))
   map.on('moveend', () => {
     const { lng, lat } = map!.getCenter()

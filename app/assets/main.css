@@ -24,4 +24,5 @@ a { color: var(--accent); }
 .maplibregl-ctrl-attrib { background: rgb(14 17 38 / 70%) !important; font-size: 10px; }
 .maplibregl-ctrl-attrib-inner { color: var(--ink-2) !important; }
 .maplibregl-ctrl-attrib a { color: var(--ink-2) !important; }
+.maplibregl-ctrl-scale { background: rgb(11 14 32 / 62%) !important; border-color: var(--ink) !important; color: var(--ink) !important; font: 600 11px/1.5 system-ui, sans-serif !important; }
 .maplibregl-ctrl-attrib-button { filter: invert(1); }
