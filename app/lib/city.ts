@@ -2,10 +2,11 @@
 // that only what stands out on the skyline
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh } from 'three'
 import { CityMesh, ringArea, type Footprint, type Pt } from './cityMesh'
-import { cityMaterial } from './cityShader'
+import { cityMaterial, paintSigns } from './cityShader'
 import { sampleElevation } from './dem'
 import { contains, settle, share, type Building } from './footprints'
 import type { LngLat } from './geo'
+import { countryAt, wordsFor } from './signWords'
 import { N, vectorTile } from './tiles'
 
 const NEAR = 1 // tiles either side of the rider's, about 2 km each in Japan
@@ -38,10 +39,13 @@ export class City {
   onReady?: () => void
   private material = cityMaterial()
   private tiles = new Map<string, Tile>()
+  /** Whose language the signs are in */
+  private country?: string | null
   private queue: Promise<void> = Promise.resolve()
 
   /** Asks for the tiles round `at`, nearest first, and lets go of those far behind */
   update(at: LngLat) {
+    void this.localise(at)
     const [mx, my] = mercator(at)
     const cx = Math.floor(mx * N)
     const cy = Math.floor(my * N)
@@ -77,6 +81,18 @@ export class City {
         this.drop(t)
       }
     }
+  }
+
+  private async localise(at: LngLat) {
+    let country: string | null = null
+    try {
+      country = await countryAt(at)
+    } catch (e) {
+      console.warn('Could not tell the country', e)
+    }
+    if (country === this.country) return
+    this.country = country
+    paintSigns(wordsFor(country), this.material.uniforms.uSigns!.value)
   }
 
   private drop(t: Tile) {

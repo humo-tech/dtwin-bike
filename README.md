@@ -54,7 +54,7 @@ Pages はファイルを配るだけなので、サーバーの要る Garmin 連
 
 | もの | 実データ | 想像 | コード |
 | --- | --- | --- | --- |
-| 建物 | 形と高さ | 窓明かり・店先・看板・瓦屋根 | `city.ts`、`cityMesh.ts`、`cityShader.ts` |
+| 建物 | 形と高さ | 窓明かり・店先・看板（その国の言葉）・瓦屋根 | `city.ts`、`signWords.ts`、`cityMesh.ts`、`cityShader.ts` |
 | 走る道 | 位置と道路種別 | 幅と車線（種別から）、路肩・ガードレール・街灯。路肩の光る線は勾配の色 | `road.ts`、`roadPath.ts`、`roadShader.ts` |
 | 周りの道と交差点 | コースから 150 m 以内の道 | 横断歩道と停止線 | `sideStreets.ts`、`crossroads.ts` |
 | 橋・トンネル | 場所 | 欄干・橋脚、トンネルの内部 | `bridge.ts`、`tunnel.ts` |

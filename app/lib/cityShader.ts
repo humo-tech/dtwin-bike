@@ -6,25 +6,35 @@ import { CanvasTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter, Shad
 
 export const STYLE = { house: 0, block: 1, tower: 2, roof: 3, tiled: 4, beacon: 5 } as const
 
-const SIGNS: [string, string, string][] = [
-  ['喫茶', '#ffe9c2', '#8a3b2a'],
-  ['ラーメン', '#fff6e0', '#e0322e'],
-  ['居酒屋', '#ffdf7a', '#251a3a'],
-  ['書店', '#ffffff', '#1f7a6c'],
-  ['純喫茶', '#ff9fd0', '#33205c'],
-  ['自転車', '#0f2440', '#35f0d8'],
-  ['カラオケ', '#ffffff', '#c02aa0'],
-  ['銭湯', '#ffffff', '#2a62d8'],
+/** Ink and paper of the eight signs; what they say depends on the country */
+const SIGNS: [string, string][] = [
+  ['#ffe9c2', '#8a3b2a'],
+  ['#fff6e0', '#e0322e'],
+  ['#ffdf7a', '#251a3a'],
+  ['#ffffff', '#1f7a6c'],
+  ['#ff9fd0', '#33205c'],
+  ['#0f2440', '#35f0d8'],
+  ['#ffffff', '#c02aa0'],
+  ['#ffffff', '#2a62d8'],
 ]
+const FONT = "'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Noto Sans JP', sans-serif"
+/** For the rest: a Japanese font would set Greek and Cyrillic as wide as its own */
+const PLAIN = "system-ui, 'Helvetica Neue', Arial, sans-serif"
+/** Scripts whose letters stand one under another as they are */
+const UPRIGHT = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]+$/u
+/** Short words in capitals are stacked too, as on American signs */
+const STACKED = /^\p{Lu}{2,5}$/u
 
-function signAtlas() {
+/** The signs in these words, on a texture: the same one each time, if it's given */
+export function paintSigns(words: readonly string[], texture?: CanvasTexture): CanvasTexture {
   const w = 128
   const h = 512
-  const canvas = document.createElement('canvas')
+  const canvas: HTMLCanvasElement = texture?.image ?? document.createElement('canvas')
   canvas.width = w * SIGNS.length
   canvas.height = h
   const g = canvas.getContext('2d')!
-  SIGNS.forEach(([text, ink, paper], i) => {
+  SIGNS.forEach(([ink, paper], i) => {
+    const text = words[i] ?? ''
     const x = i * w
     g.fillStyle = paper
     g.fillRect(x, 0, w, h)
@@ -34,21 +44,35 @@ function signAtlas() {
     g.fillStyle = ink
     g.textAlign = 'center'
     g.textBaseline = 'middle'
-    const pitch = (h - 50) / text.length
-    g.font = `900 ${Math.min(92, pitch * 0.92)}px 'Hiragino Maru Gothic ProN', 'Hiragino Sans', 'Noto Sans JP', sans-serif`
-    ;[...text].forEach((ch, k) => {
-      g.save()
-      g.translate(x + w / 2, 25 + pitch * (k + 0.5))
-      if (ch === 'ー') g.rotate(Math.PI / 2)
-      g.fillText(ch, 0, 0)
-      g.restore()
-    })
+    if (!text) return
+    if (UPRIGHT.test(text) || STACKED.test(text)) {
+      const pitch = (h - 50) / [...text].length
+      g.font = `900 ${Math.min(92, pitch * 0.92)}px ${STACKED.test(text) ? PLAIN : FONT}`
+      ;[...text].forEach((ch, k) => {
+        g.save()
+        g.translate(x + w / 2, 25 + pitch * (k + 0.5))
+        if (ch === 'ー') g.rotate(Math.PI / 2)
+        g.fillText(ch, 0, 0)
+        g.restore()
+      })
+      return
+    }
+    // Anything else lies on its side, whole: letters that join can't be taken apart
+    g.font = `900 84px ${PLAIN}`
+    const size = Math.min(84, (84 * (h - 60)) / g.measureText(text).width)
+    g.font = `900 ${size}px ${PLAIN}`
+    g.save()
+    g.translate(x + w / 2, h / 2)
+    g.rotate(Math.PI / 2)
+    g.fillText(text, 0, size * 0.04)
+    g.restore()
   })
-  const t = new CanvasTexture(canvas)
+  const t = texture ?? new CanvasTexture(canvas)
   t.colorSpace = SRGBColorSpace
   t.minFilter = LinearMipmapLinearFilter
   t.magFilter = LinearFilter
   t.anisotropy = 8
+  t.needsUpdate = true
   return t
 }
 
@@ -248,6 +272,6 @@ export function cityMaterial() {
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { uTime: { value: 0 }, uSigns: { value: signAtlas() }, ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() } },
+    uniforms: { uTime: { value: 0 }, uSigns: { value: paintSigns([]) }, ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() } },
   })
 }
