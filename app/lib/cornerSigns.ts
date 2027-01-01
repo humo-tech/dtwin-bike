@@ -1,11 +1,13 @@
-// Signs at the corners: a yellow diamond some way before, arrow boards round the outside of the bend
-import { BoxGeometry, CanvasTexture, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace } from 'three'
+// Signs at the corners: a yellow diamond some way before, arrow boards round the outside of the bend. In Britain a
+// red triangle, and the boards black
+import { BoxGeometry, CanvasTexture, CircleGeometry, CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace } from 'three'
 import type { BufferGeometry, Material } from 'three'
 import type { City } from './city'
 import type { Course } from './course'
 import type { LngLat } from './geo'
 import { between, onLight } from './light'
 import { pathAt, pathHeading } from './roadPath'
+import type { Region } from './region'
 import type { Road } from './road'
 import { findTurns, warnAt } from './turns'
 
@@ -67,11 +69,11 @@ const mirrored = (g: CanvasRenderingContext2D, way: number, size: number) => {
   g.scale(-1, 1)
 }
 
-const chevron = (way: number) => drawn(256, 256, (g) => {
+const chevron = (way: number, british: boolean) => drawn(256, 256, (g) => {
   mirrored(g, way, 256)
-  g.fillStyle = YELLOW
+  g.fillStyle = british ? BLACK : YELLOW
   g.fillRect(0, 0, 256, 256)
-  g.fillStyle = BLACK
+  g.fillStyle = british ? '#fff' : BLACK
   g.beginPath()
   for (const [x, y] of [[150, 22], [222, 22], [118, 128], [222, 234], [150, 234], [46, 128]] as const) g.lineTo(x, y)
   g.fill()
@@ -87,6 +89,25 @@ const diamond = (way: number, hairpin: boolean) => drawn(256, 256, (g) => {
   g.translate(128, 128)
   g.rotate(Math.PI / 4)
   g.translate(-128, -128)
+  arrow(g, way, hairpin)
+})
+
+/** On a board with three corners, its middle the canvas's */
+const triangle = (way: number, hairpin: boolean) => drawn(256, 256, (g) => {
+  g.fillStyle = '#c8102e'
+  g.fillRect(0, 0, 256, 256)
+  g.fillStyle = '#fff'
+  g.beginPath()
+  for (const [x, y] of [[128, 42], [53, 171], [203, 171]] as const) g.lineTo(x, y)
+  g.fill()
+  g.translate(128, 128)
+  g.scale(0.5, 0.5)
+  g.translate(-128, -128)
+  g.strokeStyle = BLACK
+  arrow(g, way, hairpin)
+})
+
+function arrow(g: CanvasRenderingContext2D, way: number, hairpin: boolean) {
   mirrored(g, way, 256)
   g.lineWidth = 27
   g.beginPath()
@@ -106,9 +127,9 @@ const diamond = (way: number, hairpin: boolean) => drawn(256, 256, (g) => {
   g.beginPath()
   for (const [x, y] of hairpin ? [[56, 146], [128, 146], [92, 196]] : [[100, 62], [100, 138], [46, 100]]) g.lineTo(x!, y!)
   g.fill()
-})
+}
 
-const plate = (metres: number) => drawn(256, 96, (g) => {
+const plate = (text: string) => drawn(256, 96, (g) => {
   g.fillStyle = '#fff'
   g.fillRect(0, 0, 256, 96)
   g.strokeStyle = g.fillStyle = BLACK
@@ -117,7 +138,7 @@ const plate = (metres: number) => drawn(256, 96, (g) => {
   g.font = '700 66px system-ui, sans-serif'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
-  g.fillText(`${metres} m`, 128, 51)
+  g.fillText(text, 128, 51, 224)
 })
 
 export class CornerSigns {
@@ -127,18 +148,26 @@ export class CornerSigns {
   private placed = new Map<Post, Placed | undefined>()
   private faces = new Map<string, MeshBasicMaterial>()
   private metal = new MeshStandardMaterial({ color: '#8f93a3', roughness: 0.5 })
+  private back = new MeshStandardMaterial({ color: '#8f93a3', roughness: 0.5, side: DoubleSide })
   private pole = new CylinderGeometry(0.045, 0.045, 5.6, 6)
   private board = new PlaneGeometry(1.15, 1.15)
   private backing = new BoxGeometry(1.2, 1.2, 0.05)
+  private three = new CircleGeometry(0.78, 3, Math.PI / 2)
   private small = new PlaneGeometry(0.95, 0.356)
   private smallBacking = new BoxGeometry(0.99, 0.396, 0.05)
   private bright = 1
   private unlight: () => void
 
-  constructor(private course: Course, private loop: boolean) {
+  /** Not known at once, and nothing is put up before */
+  private british?: boolean
+
+  constructor(private course: Course, private loop: boolean, region: Promise<Region>) {
     this.posts = postsOf(course)
     // The first lettering makes the browser find its font, which mid-ride would hold up a frame
-    for (const { metres } of this.posts) if (metres) this.face(`p${metres}`, () => plate(metres))
+    void region.then(({ signs }) => {
+      this.british = signs === 'british'
+      for (const { metres } of this.posts) if (metres) this.plate(metres)
+    })
     // They throw lamplight back, so at night they stay easy to read
     this.unlight = onLight((l) => {
       this.bright = between(l, [0.88, 1, 0.62])
@@ -146,7 +175,12 @@ export class CornerSigns {
     })
   }
 
+  private plate(metres: number) {
+    return this.face(`p${metres}`, () => plate(this.british ? `${Math.round((metres * 1.094) / 10) * 10} yds` : `${metres} m`))
+  }
+
   update(s: number, road: Road, city: City) {
+    if (this.british === undefined) return
     const { length } = this.course
     for (const post of this.posts) {
       let ahead = post.s - s
@@ -198,13 +232,18 @@ export class CornerSigns {
     add(this.pole, this.metal, post.metres ? 0.1 : -0.6, -0.07)
     if (post.metres) {
       const { metres, way, hairpin } = post
-      add(this.backing, this.metal, 2.75, -0.03, Math.PI / 4)
-      add(this.board, this.face(`d${way}${hairpin}`, () => diamond(way, hairpin)), 2.75, 0.005, Math.PI / 4)
+      if (this.british) {
+        add(this.three, this.back, 2.6, -0.03)
+        add(this.three, this.face(`t${way}${hairpin}`, () => triangle(way, hairpin)), 2.6, 0.005)
+      } else {
+        add(this.backing, this.metal, 2.75, -0.03, Math.PI / 4)
+        add(this.board, this.face(`d${way}${hairpin}`, () => diamond(way, hairpin)), 2.75, 0.005, Math.PI / 4)
+      }
       add(this.smallBacking, this.metal, 1.68, -0.03)
-      add(this.small, this.face(`p${metres}`, () => plate(metres)), 1.68, 0.005)
+      add(this.small, this.plate(metres), 1.68, 0.005)
     } else {
       add(this.backing, this.metal, 1.75, -0.03)
-      add(this.board, this.face(`c${post.way}`, () => chevron(post.way)), 1.75, 0.005)
+      add(this.board, this.face(`c${post.way}`, () => chevron(post.way, !!this.british)), 1.75, 0.005)
     }
 
     // Towards whoever comes along the road
@@ -237,6 +276,6 @@ export class CornerSigns {
       m.map?.dispose()
       m.dispose()
     }
-    for (const o of [this.metal, this.pole, this.board, this.backing, this.small, this.smallBacking]) o.dispose()
+    for (const o of [this.metal, this.pole, this.board, this.three, this.back, this.backing, this.small, this.smallBacking]) o.dispose()
   }
 }

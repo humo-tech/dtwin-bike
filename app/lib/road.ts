@@ -10,8 +10,9 @@ import { sampleElevation } from './dem'
 import { offset, type LngLat } from './geo'
 import { EASE, ROW, pathAt, pathHeading, roadHeights, type Profile } from './roadPath'
 import { PART, Ribbon, type Look, type Vec3 } from './ribbon'
+import type { Region } from './region'
 import { Roadside, type VergeRow } from './roadside'
-import { LAMP_GAP, roadMaterial } from './roadShader'
+import { LAMP_GAP, paved, roadMaterial } from './roadShader'
 import { SIDE_REACH, buildSideStreets, instanced, nearestRow, sideGroup, type Spine } from './sideStreets'
 import { breathe } from './tiles'
 import { linesAround, localTo, segmentsOf, streetAt } from './streets'
@@ -50,6 +51,15 @@ export class Road {
     new CylinderGeometry(0.035, 0.035, 1.7, 6).rotateZ(Math.PI / 2).translate(0.8, 5.55, 0),
   ])
   private head = new SphereGeometry(0.2, 12, 8).scale(1.7, 0.55, 0.9).translate(1.6, 5.48, 0)
+  /** A lantern on a post, as in Britain */
+  private post = mergeGeometries([
+    new CylinderGeometry(0.1, 0.13, 0.9, 8).translate(0, 0.45, 0),
+    new CylinderGeometry(0.045, 0.06, 3.7, 8).translate(0, 2.7, 0),
+    new CylinderGeometry(0.03, 0.03, 0.7, 6).rotateZ(Math.PI / 2).translate(0, 4.25, 0),
+    new CylinderGeometry(0.04, 0.27, 0.22, 4).translate(0, 5.2, 0),
+  ])
+  private lantern = new CylinderGeometry(0.23, 0.14, 0.52, 4).translate(0, 4.82, 0)
+  private black = new MeshStandardMaterial({ color: '#15181c', roughness: 0.45 })
   private roadside: Roadside
   private dark = new MeshStandardMaterial({ color: '#4b4870', roughness: 0.6 })
   private bulb = new MeshStandardMaterial({ color: '#ffe0b0', emissive: '#ffc070', emissiveIntensity: 2.5 })
@@ -58,7 +68,8 @@ export class Road {
 
   private unlight = onLight((l) => (this.bulb.emissiveIntensity = 2.5 * (1 - l.day)))
 
-  constructor(private course: Course, private loop: boolean, foliage: Foliage) {
+  constructor(private course: Course, private loop: boolean, foliage: Foliage, private region: Promise<Region>) {
+    void region.then((r) => Object.assign(this.material.uniforms, paved(r)))
     this.roadside = new Roadside(foliage)
     this.material = roadMaterial(course.length)
     this.sideMaterials = KINDS.map((_, i) => {
@@ -239,6 +250,8 @@ export class Road {
     this.addBridge(group, parts)
 
     // Lamps down the left, where the shader lights the road
+    const region = await this.region
+    if (st.dropped) return
     const passes = this.elsewhere(rows[0]!.s, rows.at(-1)!.s, rows.map((r) => r.p), Math.max(...widths), local)
     const lamps: Matrix4[] = []
     const up = new Vector3(0, 1, 0)
@@ -254,7 +267,7 @@ export class Road {
       const foot = local(right(i, out))
       if (!passes.some((l) => nearestOn(l, foot).d < l.profile.width / 2 - 0.1)) lamps.push(stand(i, out))
     }
-    for (const [geometry, material, at] of [[this.pole, this.dark, lamps], [this.head, this.bulb, lamps]] as const) {
+    for (const [geometry, material, at] of region.lamp === 'lantern' ? [[this.post, this.black, lamps], [this.lantern, this.bulb, lamps]] as const : [[this.pole, this.dark, lamps], [this.head, this.bulb, lamps]] as const) {
       if (!at.length) continue
       const mesh = instanced(geometry, material, at)
       mesh.name = 'outside'
@@ -289,7 +302,7 @@ export class Road {
       row: from + i, at: spine.at[i]!, heading: r.h, half: spine.half[i]!, kind: KINDS.indexOf(profiles[i]!.kind), height: heights[i]!,
       off: inside[i]! || bridge[i]!, open: [open(i, -1), open(i, 1)], gap: mouth[i]![0],
     }))
-    const furnish = () => this.roadside.build(verge, PAD, last, lines, passes, look, this.sideMaterials[0]!, local, ([e, n]) => offset(anchor, e, n), () => !!st.dropped)
+    const furnish = () => this.roadside.build(verge, PAD, last, lines, passes, region, look, this.sideMaterials[0]!, local, ([e, n]) => offset(anchor, e, n), () => !!st.dropped)
     this.sideQueue = this.sideQueue.then(async () => {
       const verge = await furnish()
       this.beside(st, verge?.group)
@@ -370,6 +383,6 @@ export class Road {
     this.unlight()
     for (const st of this.stretches.values()) this.drop(st)
     this.stretches.clear()
-    for (const o of [this.material.uniforms.uAsphalt!.value, this.material.uniforms.uPaving!.value, this.material, ...this.sideMaterials, this.box, this.concrete, this.pole, this.head, this.dark, this.bulb, this.roadside, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
+    for (const o of [this.material.uniforms.uAsphalt!.value, this.material.uniforms.uPaving!.value, this.material, ...this.sideMaterials, this.box, this.concrete, this.pole, this.head, this.post, this.lantern, this.black, this.dark, this.bulb, this.roadside, this.tunnel.inner, this.tunnel.outer, this.tunnel.mark, this.tunnel.mask, this.tunnel.daylight]) o.dispose()
   }
 }

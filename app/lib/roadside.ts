@@ -12,6 +12,7 @@ import { kerbs, pavementRoom } from './pavement'
 import { PART, Ribbon, type Look, type Vec3 } from './ribbon'
 import { instanced } from './sideStreets'
 import { N, breathe, tilesRound, vectorTile } from './tiles'
+import type { Region } from './region'
 import { patchAt, pick, type Plant } from './verge'
 
 const SIDES = [-1, 1] as const
@@ -275,7 +276,7 @@ export class Roadside {
   })
 
   /** `from`..`to` is this stretch's own part of `rows`; `elsewhere` is the rest of the course near by; `look` colours its ribbon */
-  async build(rows: VergeRow[], from: number, to: number, lines: Line[], elsewhere: Line[], look: (i: number) => Look, road: Material, toLocal: (p: LngLat) => XY, toLngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<{ group: Group; groves: Grove[] } | undefined> {
+  async build(rows: VergeRow[], from: number, to: number, lines: Line[], elsewhere: Line[], region: Region, look: (i: number) => Look, road: Material, toLocal: (p: LngLat) => XY, toLngLat: (p: XY) => LngLat, stopped: () => boolean): Promise<{ group: Group; groves: Grove[] } | undefined> {
     const edges = await walls(rows, toLocal, toLngLat)
     if (stopped()) return
     const outward = (i: number, side: Side): XY => [rows[i]!.heading[1] * side, -rows[i]!.heading[0] * side]
@@ -394,7 +395,7 @@ export class Roadside {
             for (const [dx, y, size] of [[0, 4.5, 2.7], [0.3, 5.4, 2.1]] as const) stands.crown.push({ m: upright(place(i, side, 0.75 + dx, y), chance(seed, dx) * 6, size, size * 0.8, size), c: new Color().setHSL(0.41 + chance(seed, 9) * 0.06, 0.4, 0.21 + chance(seed, 8) * 0.07) })
           }
         }
-        if (w > 0 && r.gap > 6 && chance(seed, 17) < 0.045) {
+        if (region.machines && w > 0 && r.gap > 6 && chance(seed, 17) < 0.045) {
           const x = Math.min(clear[k]![i]!, w + 0.8) - 0.75
           if (x > (r.kind > 1 ? 1 : 0.15)) {
             const pair = chance(seed, 18) < 0.5 ? 2 : 1
@@ -414,7 +415,8 @@ export class Roadside {
           const patch = patchAt(r.row, k)
           for (let q = 0; q < 13; q++) {
             if (chance(seed, 80 + q) > patch.density) continue
-            const plant = pick(patch, chance(seed, 95 + q))
+            const wild = pick(patch, chance(seed, 95 + q))
+            const plant = region.instead[wild] ?? wild
             const tall = plant === 'tree' || plant === 'bamboo'
             const stout = plant === 'hydrangea' || plant === 'rock' ? 0.55 : 0
             const x = (w ? w + 0.3 : held(i) ? 1 : 0.35) + stout + (tall ? 2.6 + chance(seed, 60 + q) * 6 : chance(seed, 60 + q) ** 1.8 * 5.5)
@@ -473,7 +475,7 @@ export class Roadside {
     })
 
     // Poles down the right, and the wires from each to the next, whichever stretch that's in
-    const carries = (i: number) => rows[i]!.row % POLE_ROWS === 0 && town[i] && rows[i]!.kind < 3 && !rows[i]!.off && !rows[i]!.open[1] && walk[1]![i]! > 0
+    const carries = (i: number) => region.poles && rows[i]!.row % POLE_ROWS === 0 && town[i] && rows[i]!.kind < 3 && !rows[i]!.off && !rows[i]!.open[1] && walk[1]![i]! > 0
     const foot = (i: number) => (rows[i]!.kind > 1 ? walk[1]![i]! - 0.25 : 0.3)
     const wires: number[] = []
     const strung = rows.map((_, i) => i).filter(carries)

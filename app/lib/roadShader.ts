@@ -1,5 +1,6 @@
 import { haze } from './haze'
 import { LIGHT_GLSL, lightUniforms } from './light'
+import { JAPAN, type Region } from './region'
 import { ASPHALT_M, asphalt, paving, STONE, STONES, SURFACE_GLSL, surfaceMap } from './surface'
 import { LIGHT_GAP } from './tunnel'
 import { DoubleSide, ShaderMaterial, Vector3 } from 'three'
@@ -38,6 +39,10 @@ uniform vec3 uFog;
 uniform float uHaze;
 uniform vec3 uCamera;
 uniform float uLength;
+uniform float uGuide;
+uniform float uLids;
+uniform float uYellow; // the middle line of a main road
+uniform vec3 uStones[2];
 uniform float uInside; // the camera is in a tunnel
 uniform vec3 uLight;
 varying vec2 vRoad;
@@ -99,9 +104,9 @@ void main() {
       vec4 map = texture2D(uPaving, vec2(x / ${(STONE[0] * STONES).toFixed(2)}, s / ${(STONE[1] * STONES).toFixed(2)}));
       n = leaning(on, (map.rg * 2.0 - 1.0) * 1.1 * stones);
       rough = mix(0.75, map.b, stones);
-      base = mix(vec3(0.27, 0.235, 0.29), mix(vec3(0.22, 0.19, 0.25), vec3(0.34, 0.27, 0.30), tone) * (0.6 + 0.4 * seam), near);
+      base = mix(mix(uStones[0], uStones[1], 0.5) * 0.97, mix(uStones[0], uStones[1], tone) * (0.6 + 0.4 * seam), near);
       // The yellow line of bumps for those who can't see it
-      float guide = band(x, halfW * 0.66 - 0.15, halfW * 0.66 + 0.15, px.x) * step(1.6, halfW);
+      float guide = band(x, halfW * 0.66 - 0.15, halfW * 0.66 + 0.15, px.x) * step(1.6, halfW) * uGuide;
       vec2 bump = fract(vec2(s, x - halfW * 0.66) / 0.075) - 0.5;
       float dome = smoothstep(0.42, 0.3, length(bump)) * smoothstep(0.12, 0.3, length(bump)) * near;
       n = normalize(mix(n, leaning(on, bump.yx * 2.4 * dome), guide));
@@ -110,7 +115,7 @@ void main() {
       base = mix(base, vec3(0.46, 0.45, 0.54) * (1.0 - 0.4 * (1.0 - band(fract(s / 0.6), 0.02, 0.98, px.y))), 1.0 - smoothstep(0.17, 0.19, x));
     } else {
       // A gutter of concrete lids, then whatever is left before the walls
-      float gutter = 1.0 - smoothstep(0.44, 0.46, x);
+      float gutter = (1.0 - smoothstep(0.44, 0.46, x)) * uLids;
       vec4 map = texture2D(uAsphalt, vRoad / ${ASPHALT_M.toFixed(1)});
       n = leaning(on, (map.rg * 2.0 - 1.0) * mix(0.8, 0.25, gutter));
       rough = mix(map.b, 0.8, gutter);
@@ -167,7 +172,7 @@ void main() {
     float stopLine = step(0.5, vMouth.z) * band(gap, stopAt, stopAt + 0.42, px.y) * step(x * vMouth.y, 0.0) * step(abs(x), halfW - 0.62);
     float zebra = step(1.5, vMouth.z) * band(gap, 1.2, 4.2, px.y) * band(fract(x / 0.9 + 0.25), 0.0, 0.5, px.x / 0.9) * step(abs(x), halfW - 0.5);
     float paint = max(max(edge, centre * (kind > 2.5 ? 1.0 : dash)), max(stopLine, zebra)) * worn;
-    base = mix(base, centre > max(edge, max(stopLine, zebra)) && kind > 2.5 ? yellow : white, paint);
+    base = mix(base, centre > max(edge, max(stopLine, zebra)) && kind > 2.5 ? mix(white, yellow, uYellow) : white, paint);
     // Paint fills the hollows and is smoother
     n = normalize(mix(n, flatly, paint * 0.55));
     rough = mix(rough, 0.5, paint);
@@ -214,10 +219,18 @@ void main() {
   #include <colorspace_fragment>
 }`
 
+/** The uniforms that hold a region's streets */
+export const paved = ({ guide, lids, yellowLine, paving }: Region) => ({
+  uGuide: { value: +guide },
+  uLids: { value: +lids },
+  uYellow: { value: +yellowLine },
+  uStones: { value: paving.map((c) => new Vector3(...c)) },
+})
+
 export const roadMaterial = (length: number) =>
   new ShaderMaterial({
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 }, uAsphalt: { value: surfaceMap(asphalt(), 2.8) }, uPaving: { value: surfaceMap(paving(), 3) } },
+    uniforms: { ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() }, uLength: { value: length }, uInside: { value: 0 }, ...paved(JAPAN), uAsphalt: { value: surfaceMap(asphalt(), 2.8) }, uPaving: { value: surfaceMap(paving(), 3) } },
   })

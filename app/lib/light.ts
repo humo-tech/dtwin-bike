@@ -2,6 +2,7 @@
 // shader of ours shares these uniforms
 import { Color, Matrix4, Vector3, type DepthTexture } from 'three'
 import { haze } from './haze'
+import type { Region } from './region'
 
 /** Shares of each, adding up to 1 */
 export interface Light {
@@ -104,6 +105,7 @@ vec3 lit(vec3 base, vec3 n, vec3 ambient, vec3 up, vec3 sunset) {
 
 const listeners = new Set<(l: Light) => void>()
 let current = DUSK
+let nearness = 0
 export const lightNow = () => current
 
 /** For what has materials of its own to turn up or down. Returns its stop */
@@ -113,10 +115,18 @@ export function onLight(f: (l: Light) => void): () => void {
   return () => listeners.delete(f)
 }
 
+let air: Region['air'] = {}
+/** The sky by day, as it is where one rides */
+export function setAir(of: Region['air']) {
+  air = of
+  setLight(current, nearness)
+}
+
 /** `near` is how close the haze comes: 0 for hardly, 1 for a few hundred metres, and beyond */
 export function setLight(l: Light, near = 0) {
   haze.value = 1900 * 0.34 ** near
   current = l
+  nearness = near
   const u = lightUniforms
   u.uDusk.value = l.dusk
   u.uLamp.value = 1 - l.day
@@ -127,9 +137,9 @@ export function setLight(l: Light, near = 0) {
   mix(u.uSun.value, [1.22, 1.12, 0.92], [0.1, 0.13, 0.22])
   // By night it's the moon
   u.uSunDir.value.set(...l.sun).normalize().lerp(MOON, l.night).normalize()
-  u.uZenith.value.set(blend(l, ZENITH))
-  u.uHorizon.value.set(blend(l, HORIZON))
-  u.uFog.value.set(blend(l, FOG))
+  u.uZenith.value.set(blend(l, [ZENITH[0], air.zenith ?? ZENITH[1], ZENITH[2]]))
+  u.uHorizon.value.set(blend(l, [HORIZON[0], air.horizon ?? HORIZON[1], HORIZON[2]]))
+  u.uFog.value.set(blend(l, [FOG[0], air.fog ?? FOG[1], FOG[2]]))
   u.uLight.value.set(blend(l, OUTSIDE))
   for (const f of listeners) f(l)
 }

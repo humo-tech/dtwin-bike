@@ -2,7 +2,7 @@
 import { ACESFilmicToneMapping, Color, DirectionalLight, HemisphereLight, Mesh, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
 import type { Course } from './course'
 import type { LngLat } from './geo'
-import { between, blend, onLight } from './light'
+import { between, blend, onLight, setAir } from './light'
 import { City } from './city'
 import { buildCyclist } from './cyclist'
 import { CornerSigns } from './cornerSigns'
@@ -11,6 +11,7 @@ import { Ground } from './ground'
 import { Labels } from './labels'
 import { Milestones } from './milestones'
 import { Post } from './post'
+import { regionAt } from './region'
 import { Road } from './road'
 import { Shadows } from './shadows'
 import { Scenery } from './scenery'
@@ -67,11 +68,18 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
   const background = new Sky()
   const labels = new Labels()
   const foliage = new Foliage()
-  const road = new Road(course, loop, foliage)
+  const region = regionAt(course.points[0]!)
+  const road = new Road(course, loop, foliage, region)
   const city = new City()
+  let gone = false
+  void region.then((r) => {
+    if (gone) return
+    city.dress(r)
+    setAir(r.air)
+  })
   const scenery = new Scenery(foliage)
   const milestones = new Milestones(course, loop, calm)
-  const signs = new CornerSigns(course, loop)
+  const signs = new CornerSigns(course, loop, region)
   const water = new Water()
   const streaks = new WindStreaks()
   const scene = new Scene()
@@ -146,6 +154,7 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
       post.render(renderer, scene, camera)
     },
     dispose() {
+      gone = true
       resized.disconnect()
       post.dispose()
       ground.dispose()

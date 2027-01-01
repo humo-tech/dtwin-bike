@@ -2,6 +2,7 @@
 // size of a window whatever the zoom
 import { haze } from './haze'
 import { LIGHT_GLSL, lightUniforms } from './light'
+import { JAPAN, type Region } from './region'
 import { CanvasTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter, ShaderMaterial, SRGBColorSpace, Vector3 } from 'three'
 
 export const STYLE = { house: 0, block: 1, tower: 2, roof: 3, tiled: 4, beacon: 5 } as const
@@ -97,6 +98,10 @@ uniform float uTime;
 uniform sampler2D uSigns;
 uniform vec3 uFog;
 uniform float uHaze;
+uniform vec3 uWalls[12]; // four each for houses, blocks and towers
+uniform vec3 uRoofs[4];
+uniform float uBrick;
+uniform float uRolls;
 uniform vec3 uCamera; // from the rider, as is everything here
 varying vec2 vWall;
 varying vec4 vInfo;
@@ -146,19 +151,22 @@ void main() {
     return;
   } else if (style == 4) {
     // Roof tiles: courses across the slope, and the rolls running down it
-    base = pick(r1, vec3(0.10, 0.13, 0.24), vec3(0.34, 0.11, 0.10), vec3(0.07, 0.22, 0.24), vec3(0.17, 0.12, 0.22));
+    base = pick(r1, uRoofs[0], uRoofs[1], uRoofs[2], uRoofs[3]);
     float far = smoothstep(0.08, 0.3, max(px.x, px.y));
     float course = fract(vWall.y / 0.42);
     float roll = abs(fract(vWall.x / 0.42) - 0.5) * 2.0;
-    base *= mix(0.62 + 0.4 * course + 0.35 * roll * roll, 1.0, far);
+    // Slates lie flat, each a little different, half over its neighbours
+    vec2 slate = vec2(vWall.x / 0.3 + 0.5 * mod(floor(vWall.y / 0.21), 2.0), vWall.y / 0.21);
+    float level = (0.72 + 0.3 * fract(slate.y)) * (0.85 + 0.3 * hash(floor(slate) + seed)) * (1.0 - 0.35 * step(0.93, fract(slate.x)));
+    base *= mix(mix(level, 0.62 + 0.4 * course + 0.35 * roll * roll, uRolls), 1.0, far);
   } else if (style == 3) {
     base = mix(vec3(0.10, 0.10, 0.19), vec3(0.16, 0.15, 0.26), r1);
   } else {
     bool house = style == 0;
     bool tower = style == 2;
-    base = house ? pick(r1, vec3(0.62, 0.50, 0.46), vec3(0.50, 0.46, 0.58), vec3(0.66, 0.42, 0.46), vec3(0.38, 0.48, 0.54))
-         : tower ? pick(r1, vec3(0.10, 0.15, 0.30), vec3(0.14, 0.12, 0.30), vec3(0.08, 0.19, 0.30), vec3(0.24, 0.18, 0.32))
-                 : pick(r1, vec3(0.42, 0.34, 0.44), vec3(0.32, 0.32, 0.48), vec3(0.50, 0.33, 0.33), vec3(0.28, 0.37, 0.43));
+    base = house ? pick(r1, uWalls[0], uWalls[1], uWalls[2], uWalls[3])
+         : tower ? pick(r1, uWalls[8], uWalls[9], uWalls[10], uWalls[11])
+                 : pick(r1, uWalls[4], uWalls[5], uWalls[6], uWalls[7]);
     base *= 0.72 + 0.4 * r2;
 
     float storey = house ? 2.7 : tower ? 3.9 : 3.2;
@@ -176,6 +184,13 @@ void main() {
       float near = 1.0 - smoothstep(0.03, 0.12, px.y);
       vec2 b = vec2(vWall.x / 0.5 + 0.5 * mod(floor(vWall.y / 0.18), 2.0), vWall.y / 0.18);
       base *= 1.0 + near * (0.14 * hash(floor(b) + seed) - 0.07);
+      // Real bricks, but not where it's stucco or stone (the third of the colours)
+      vec2 c = vec2(vWall.x / 0.235 + 0.5 * mod(floor(vWall.y / 0.078), 2.0), vWall.y / 0.078);
+      vec2 cw = px / vec2(0.235, 0.078);
+      float seen = uBrick * (r1 >= 0.5 && r1 < 0.75 ? 0.0 : 1.0) * (1.0 - smoothstep(0.25, 0.8, cw.y));
+      float stone = band(fract(c.x), 0.03, 0.97, cw.x) * band(fract(c.y), 0.08, 0.92, cw.y);
+      base *= 1.0 + seen * (0.4 * hash(floor(c) + seed) - 0.2);
+      base = mix(base, vec3(0.42, 0.39, 0.35), seen * (1.0 - stone) * 0.6);
     }
 
     bool shops = style == 1 && r2 < 0.75 && len > 3.5;
@@ -273,11 +288,19 @@ void main() {
   #include <colorspace_fragment>
 }`
 
+/** The uniforms that hold a region's houses */
+export const dressed = ({ walls, roofs, brick, rolls }: Region) => ({
+  uWalls: { value: [...walls.house, ...walls.block, ...walls.tower].map((c) => new Vector3(...c)) },
+  uRoofs: { value: roofs.map((c) => new Vector3(...c)) },
+  uBrick: { value: brick },
+  uRolls: { value: rolls },
+})
+
 export function cityMaterial() {
   return new ShaderMaterial({
     vertexShader,
     fragmentShader,
     side: DoubleSide,
-    uniforms: { uTime: { value: 0 }, uSigns: { value: paintSigns([]) }, ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() } },
+    uniforms: { uTime: { value: 0 }, uSigns: { value: paintSigns([]) }, ...dressed(JAPAN), ...lightUniforms, uHaze: haze, uCamera: { value: new Vector3() } },
   })
 }

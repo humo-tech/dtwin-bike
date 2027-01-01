@@ -2,11 +2,12 @@
 // that only what stands out on the skyline
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh } from 'three'
 import { CityMesh, ringArea, type Footprint, type Pt } from './cityMesh'
-import { cityMaterial, paintSigns } from './cityShader'
+import { cityMaterial, dressed, paintSigns } from './cityShader'
 import { CASTERS } from './light'
 import { sampleElevation } from './dem'
 import { contains, settle, share, type Building } from './footprints'
 import type { LngLat } from './geo'
+import type { Region } from './region'
 import { countryAt, wordsFor } from './signWords'
 import { N, vectorTile } from './tiles'
 
@@ -82,6 +83,11 @@ export class City {
         this.drop(t)
       }
     }
+  }
+
+  /** Walls and roofs as they build them there */
+  dress(region: Region) {
+    Object.assign(this.material.uniforms, dressed(region))
   }
 
   private async localise(at: LngLat) {
