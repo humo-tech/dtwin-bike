@@ -1,6 +1,6 @@
 # dtwin bike
 
-実在の道を、実際の勾配で走るスマートトレーナー用 Web アプリ。
+実在の道を、実際の勾配で走るスマートトレーナー用 Web アプリ。公開版: <https://humo-tech.github.io/dtwin_bike/>（Garmin 連携と AI コーチの声がけは手元で動かすときだけ）
 
 ```bash
 pnpm install
