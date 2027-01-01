@@ -1,5 +1,6 @@
 // Ground heights from Mapterhorn's Terrarium tiles (in Japan: GSI's 1 / 5 / 10 m DEMs)
 import type { LngLat } from './geo'
+import { PATIENCE_MS } from './tiles'
 
 const TILE = 512
 const CONCURRENCY = 8
@@ -49,7 +50,7 @@ export function quarter(parent: Float32Array, right: number, down: number, size:
 }
 
 async function loadTile(z: number, x: number, y: number): Promise<Float32Array | undefined> {
-  const res = await fetch(URL_OF(z, x, y))
+  const res = await fetch(URL_OF(z, x, y), { signal: AbortSignal.timeout(PATIENCE_MS) })
   if (res.status === 404) return undefined // no detail here
   if (!res.ok) throw new Error(`標高タイルを取得できません (${res.status})`)
   // No colour management: the bytes are heights

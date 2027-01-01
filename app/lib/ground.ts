@@ -15,6 +15,7 @@ const FINE = 16 // 500 m
 const SPLIT = 1.1
 const AT_ONCE = 6
 const RETRY_MS = 5000
+const LONG_MS = 6000
 
 const mercator = ([lng, lat]: LngLat): [number, number] => [(lng + 180) / 360, (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2]
 /** Metres the whole world would be across, at the scale of this y */
@@ -90,6 +91,7 @@ export class Ground {
   private index = new Map<number, BufferAttribute>()
   private asking = 0
   private turn = 0
+  private since = performance.now()
   private at: [number, number] = [0, 0]
 
   constructor(course: Course) {
@@ -196,7 +198,8 @@ export class Ground {
       this.asking++
       this.worker.postMessage({ id: p.key, square: { z: p.z, x: p.x, y: p.y }, metres: p.metres })
     }
-    if (this.fine(this.at)) this.found()
+    // Coarser ground will do to set off on, if the rest is long in coming
+    if (this.fine(this.at) || (now - this.since > LONG_MS && this.heightAt(at) !== undefined)) this.found()
   }
 
   private hide(p: Piece) {

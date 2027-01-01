@@ -10,6 +10,7 @@ import { Foliage } from './foliage'
 import { Ground } from './ground'
 import { Labels } from './labels'
 import { Milestones } from './milestones'
+import { Post } from './post'
 import { Road } from './road'
 import { Shadows } from './shadows'
 import { Scenery } from './scenery'
@@ -50,12 +51,13 @@ const SHARPEST = 2
 export type Stage = ReturnType<typeof buildStage>
 
 export function buildStage(container: HTMLElement, course: Course, loop: boolean, calm: boolean) {
-  const renderer = new WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' })
+  const renderer = new WebGLRenderer({ antialias: false, depth: false, powerPreference: 'high-performance' })
   renderer.setClearColor(DARK)
   // The soft one: in this version of Three.js PCFSoftShadowMap is only another name for it, with a warning
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = PCFShadowMap
   container.append(renderer.domElement)
+  const post = new Post()
   const ground = new Ground(course)
   const background = new Sky()
   const labels = new Labels()
@@ -133,10 +135,11 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
       camera.lookAt(...s.target)
       camera.rotateZ(-s.roll)
       camera.updateProjectionMatrix()
-      renderer.render(scene, camera)
+      post.render(renderer, scene, camera)
     },
     dispose() {
       resized.disconnect()
+      post.dispose()
       ground.dispose()
       background.dispose()
       labels.dispose()
