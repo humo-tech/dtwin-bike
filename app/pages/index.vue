@@ -11,6 +11,7 @@ import { isOutline, missed, MOST, readPoints, thinned, withoutSpurs } from '~/li
 import { findRoute } from '~/lib/routing'
 import { shelf } from '~/lib/shelf'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
+import { readText } from '~/lib/text'
 
 const { hasServer } = useRuntimeConfig().public
 const VIEW_KEY = 'dtwin-bike:view'
@@ -187,10 +188,11 @@ function importFile(ev: Event) {
   input.value = ''
   if (!file) return
   void run('読み込み中…', async (signal) => {
-    const called = file.name.replace(/\.\w+$/, '')
+    const called = file.name.replace(/\.\w+$/, '').normalize('NFC')
+    const bytes = new Uint8Array(await file.arrayBuffer())
     const kind = /\.(\w+)$/.exec(file.name)?.[1]?.toLowerCase()
-    if (kind === 'csv' || kind === 'txt') return sketch(readPoints(await file.text()), called)
-    const track = kind === 'gpx' ? readGpx(await file.text()) : kind === 'kml' ? readKml(await file.text()) : readFitTrack(new Uint8Array(await file.arrayBuffer()))
+    if (kind === 'csv' || kind === 'txt') return sketch(readPoints(readText(bytes)), called)
+    const track = kind === 'gpx' ? readGpx(readText(bytes)) : kind === 'kml' ? readKml(readText(bytes)) : readFitTrack(bytes)
     signal.throwIfAborted()
     if (isOutline(track.line)) sketch(track.line, track.name ?? called)
     else await adopt(track, called, signal)

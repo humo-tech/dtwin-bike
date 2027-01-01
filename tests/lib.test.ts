@@ -5,7 +5,8 @@ import { encodeRide, readFitTrack, type Sample } from '../app/lib/fit'
 import { cadenceBetween, parseCyclingPower, parseIndoorBikeData } from '../app/lib/ftms'
 import { distance, offset, type LngLat } from '../app/lib/geo'
 import { nextSpeed } from '../app/lib/physics'
-import { Decoder, Stream } from '@garmin/fitsdk'
+import { readText } from '../app/lib/text'
+import { Decoder, Encoder, Profile, Stream } from '@garmin/fitsdk'
 
 const A: LngLat = [139.1, 35.23]
 const rider = { mass: 83, crr: 0.004, cda: 0.32 }
@@ -108,4 +109,28 @@ it('smooths the slope at the ends as well, and keeps their heights', () => {
   const level = makeCourse({ points, step: 10, length: 1000 }, points.map((_, i) => i * 0.5))
   expect(level.ele[0]).toBeCloseTo(0, 0)
   expect(level.ele.at(-1)).toBeCloseTo(50, 0)
+})
+
+describe('names in Japanese', () => {
+  /** A course file whose name field holds just these bytes: an ASCII one is written, then replaced */
+  const course = (name: Uint8Array) => {
+    const encoder = new Encoder()
+    const write = (num: number, fields: Record<string, unknown>) => encoder.onMesg(num, fields as never)
+    write(Profile.MesgNum.FILE_ID!, { type: 'course', manufacturer: 'development', product: 1, serialNumber: 1, timeCreated: new Date(1.7e12) })
+    write(Profile.MesgNum.COURSE!, { name: '#'.repeat(name.length), sport: 'cycling' })
+    for (let i = 0; i < 3; i++) write(Profile.MesgNum.RECORD!, { timestamp: new Date(1.7e12 + i * 1000), positionLat: 42e7 + i * 1000, positionLong: 166e7 })
+    const bytes = encoder.close()
+    bytes.set(name, bytes.findIndex((_, i) => name.every((_, k) => bytes[i + k] === 0x23)))
+    return readFitTrack(bytes).name
+  }
+  const utf8 = (s: string) => new TextEncoder().encode(s)
+
+  it('reads UTF-8', () => expect(course(utf8('箱根 ヒルクライム🚴'))).toBe('箱根 ヒルクライム🚴'))
+  it('reads one cut off in the middle of a character', () => expect(course(utf8('箱根峠').slice(0, 8))).toBe('箱根'))
+  it('reads Shift_JIS', () => expect(course(new Uint8Array([0x94, 0xa0, 0x8d, 0xaa, 0x93, 0xbb, 0x83, 0x5c]))).toBe('箱根峠ソ'))
+  it('has none where the letters were lost before', () => expect(course(utf8('??? ___'))).toBeUndefined())
+  it('reads text files either way', () => {
+    expect(readText(utf8('\ufeff箱根'))).toBe('箱根')
+    expect(readText(new Uint8Array([0x94, 0xa0, 0x8d, 0xaa]))).toBe('箱根')
+  })
 })

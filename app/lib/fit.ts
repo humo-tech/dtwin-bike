@@ -1,6 +1,7 @@
 import { Decoder, Encoder, Profile, Stream } from '@garmin/fitsdk'
 import { unzipSync } from 'fflate'
 import type { LngLat } from './geo'
+import { nameOf, readText } from './text'
 
 export interface Sample {
   /** Epoch ms */
@@ -103,6 +104,22 @@ export function encodeRide(samples: Sample[], climb: number): Uint8Array {
   return encoder.close()
 }
 
+/** The SDK takes every text for UTF-8 and drops what isn't; this reads those bytes for itself */
+function textAware(stream: Stream): Stream {
+  const s = stream as unknown as { position: number; slice: (a: number, b: number) => ArrayBuffer; readValue: (type: number, size: number, opts?: object) => unknown }
+  const read = s.readValue.bind(stream)
+  const STRING = 0x07
+  s.readValue = (type, size, opts) => {
+    const from = s.position
+    const value = read(type, size, opts)
+    if (type !== STRING) return value
+    const bytes = new Uint8Array(s.slice(from, from + size))
+    const end = bytes.indexOf(0)
+    return readText(end < 0 ? bytes : bytes.subarray(0, end)) || null
+  }
+  return stream
+}
+
 /** The track in a FIT activity or course, or in a ZIP holding one (Garmin's downloads) */
 export function readFitTrack(bytes: Uint8Array): { line: LngLat[]; name?: string } {
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
@@ -110,7 +127,7 @@ export function readFitTrack(bytes: Uint8Array): { line: LngLat[]; name?: string
     if (!file) throw new Error('ZIP の中に FIT ファイルがありません')
     bytes = file[1]
   }
-  const decoder = new Decoder(Stream.fromByteArray(bytes))
+  const decoder = new Decoder(textAware(Stream.fromByteArray(bytes)))
   if (!decoder.isFIT()) throw new Error('FIT ファイルではありません')
   const { messages } = decoder.read() as {
     messages: { recordMesgs?: { positionLat?: number; positionLong?: number }[]; courseMesgs?: { name?: string }[] }
@@ -120,5 +137,5 @@ export function readFitTrack(bytes: Uint8Array): { line: LngLat[]; name?: string
     if (r.positionLat !== undefined && r.positionLong !== undefined) line.push([r.positionLong / SEMI, r.positionLat / SEMI])
   }
   if (line.length < 2) throw new Error('GPS の軌跡が入っていません（室内の記録？）')
-  return { line, name: messages.courseMesgs?.[0]?.name }
+  return { line, name: nameOf(messages.courseMesgs?.[0]?.name) }
 }
