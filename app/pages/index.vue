@@ -27,6 +27,8 @@ const savedId = ref<string>()
 const justSaved = ref(false)
 const busy = ref('')
 const error = ref('')
+/** The saved route whose name is being changed in the list */
+const renaming = reactive({ id: '', text: '' })
 const notice = ref('')
 /** What was brought in, as recorded and on the roads, while it is on the map */
 const brought = shallowRef<{ line: LngLat[]; roads?: { line: LngLat[]; share: number }; onRoads: boolean }>()
@@ -302,6 +304,44 @@ async function save() {
   return id
 }
 
+async function rename(id: string, text: string) {
+  const r = savedRoutes.value.find((o) => o.id === id)
+  const to = text.trim()
+  if (!r || !to || to === r.name || goneRoutes.has(id)) return
+  await routes.put({ ...r, name: to })
+  await routeList.load()
+  if (savedId.value === id) name.value = to
+}
+
+/** The name in the panel below; that of a saved route counts at once */
+async function renamePlanned() {
+  error.value = ''
+  try {
+    if (savedId.value) await rename(savedId.value, name.value)
+  } catch (e) {
+    error.value = `名前を変えられません: ${(e as Error).message}`
+  }
+}
+
+async function startRenaming(r: SavedRoute) {
+  Object.assign(renaming, { id: r.id, text: r.name })
+  await nextTick()
+  document.querySelector<HTMLInputElement>('#rename')?.select()
+}
+
+async function endRenaming(keep: boolean) {
+  const { id, text } = renaming
+  // Leaving the field comes after Enter and Esc as well
+  if (!id) return
+  renaming.id = ''
+  error.value = ''
+  try {
+    if (keep) await rename(id, text)
+  } catch (e) {
+    error.value = `名前を変えられません: ${(e as Error).message}`
+  }
+}
+
 async function saveNow() {
   error.value = ''
   try {
@@ -315,6 +355,7 @@ async function saveNow() {
 
 async function ride() {
   try {
+    if (savedId.value) await rename(savedId.value, name.value)
     const id = savedId.value ?? (await save())
     if (id) await navigateTo(`/ride/${id}`)
   } catch (e) {
@@ -486,9 +527,13 @@ onBeforeUnmount(() => {
         <p v-if="!savedRoutes.length" class="muted">まだありません</p>
         <TransitionGroup name="row">
           <div v-for="r in savedRoutes" :key="r.id" class="line" :class="{ gone: goneRoutes.has(r.id) }">
-            <button class="item" :aria-pressed="r.id === savedId" :disabled="goneRoutes.has(r.id)" @click="open(r)">
+            <form v-if="renaming.id === r.id" class="item naming" @submit.prevent="endRenaming(true)">
+              <input id="rename" v-model="renaming.text" type="text" aria-label="ルートの名前" @keydown.esc="endRenaming(false)" @blur="endRenaming(true)" />
+            </form>
+            <button v-else class="item" :aria-pressed="r.id === savedId" :disabled="goneRoutes.has(r.id)" @click="open(r)">
               <span>{{ r.name }}</span><small class="muted">{{ goneRoutes.has(r.id) ? '削除しました' : `${km(r.course.length)} km ・ ↑${r.course.climb.toFixed(0)} m` }}</small>
             </button>
+            <button v-if="!goneRoutes.has(r.id) && renaming.id !== r.id" title="名前を変える" :aria-label="`${r.name} の名前を変える`" @click="startRenaming(r)">✎</button>
             <button :aria-label="goneRoutes.has(r.id) ? `${r.name} を元に戻す` : `${r.name} を削除`" @click="toggleRoute(r, $event)">{{ goneRoutes.has(r.id) ? '元に戻す' : '×' }}</button>
           </div>
         </TransitionGroup>
@@ -510,7 +555,7 @@ onBeforeUnmount(() => {
 
     <section v-if="course" class="panel bottom">
       <div class="row head">
-        <input v-model="name" type="text" placeholder="ルート名" aria-label="ルート名" />
+        <label class="called">名前 <input v-model="name" type="text" :placeholder="`ルート ${km(course.length)} km`" @change="renamePlanned" @keydown.enter="($event.target as HTMLInputElement).blur()" /></label>
         <strong>{{ km(course.length) }} km</strong>
         <strong>↑ {{ course.climb.toFixed(0) }} m</strong>
         <span class="muted">最大 {{ Math.max(...course.grade).toFixed(1) }}%</span>
@@ -540,7 +585,7 @@ textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; 
 .brought { display: grid; gap: 6px; justify-items: start; }
 .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; max-height: 300px; overflow: auto; }
 .line { display: flex; gap: 6px; margin-bottom: 6px; }
-.line > :last-child { flex: none; }
+.line > :not(.item) { flex: none; }
 /* Deleted: burning red, with a fuse for the time left to bring it back */
 .line.gone { position: relative; }
 .gone > button { border-color: rgb(255 77 94 / 55%); color: #ff8d98; animation: struck 0.45s ease-out; }
@@ -565,6 +610,9 @@ textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; 
 .bottom { position: absolute; left: 350px; right: 14px; bottom: 34px; padding: 12px 16px; --profile-h: 80px; }
 .head { margin-bottom: 10px; }
 .grow { flex: 1; }
+.called { color: var(--ink-2); font-size: 12px; }
+.called input { width: 200px; margin-left: 4px; color: var(--ink); font-size: 14px; }
+.naming input { width: 100%; box-sizing: border-box; }
 @media (max-width: 800px) {
   .side { width: auto; right: 60px; max-height: 45%; }
   .bottom { left: 14px; }
