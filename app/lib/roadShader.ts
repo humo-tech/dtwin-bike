@@ -34,7 +34,6 @@ void main() {
 const fragmentShader = /* glsl */ `${LIGHT_GLSL}${SURFACE_GLSL}
 uniform sampler2D uAsphalt;
 uniform sampler2D uPaving;
-uniform vec3 uGlance;
 uniform vec3 uFog;
 uniform float uHaze;
 uniform vec3 uCamera;
@@ -193,9 +192,8 @@ void main() {
     vec2 pool = vec2(x + halfW - 1.2, away) / vec2(4.6, 7.0);
     glow += uLamp * min(vKind.z, 1.0) * outside * base * vec3(1.0, 0.70, 0.42) * 4.2 * exp(-dot(pool, pool));
 
-    // The evening sky, off the asphalt, at a glancing angle
-    float glance = pow(1.0 - clamp(dot(eye, normalize(mix(flatly, n, 0.35))), 0.0, 1.0), 5.0);
-    glow += outside * uGlance * glance * paved * (1.15 - rough) * 1.1;
+    // The sky, off the asphalt, at a glancing angle
+    glow += outside * mirrored(normalize(mix(flatly, n, 0.35)), eye) * paved * (1.1 - rough) * 0.5;
     // The lamp itself, mirrored in what's smooth of it
     vec3 lamp = normalize(on * vec3(-halfW + 1.2 - x, -away, 5.4));
     glow += uLamp * min(vKind.z, 1.0) * outside * vec3(1.0, 0.70, 0.42) * 5.0 * gleam(n, eye, lamp, rough) * smoothstep(${(LAMP_GAP / 2).toFixed(1)}, 3.0, abs(away));

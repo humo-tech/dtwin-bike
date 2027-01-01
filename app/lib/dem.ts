@@ -54,7 +54,7 @@ async function loadTile(z: number, x: number, y: number): Promise<Float32Array |
   if (res.status === 404) return undefined // no detail here
   if (!res.ok) throw new Error(`標高タイルを取得できません (${res.status})`)
   // No colour management: the bytes are heights
-  const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
+  const bitmap = await createImageBitmap(new Blob([res.data]), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
   const ctx = new OffscreenCanvas(TILE, TILE).getContext('2d', { willReadFrequently: true })!
   ctx.drawImage(bitmap, 0, 0)
   bitmap.close()

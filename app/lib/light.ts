@@ -30,7 +30,9 @@ export function blend(l: Light, shades: Shades): string {
 }
 export const between = (l: Light, values: [dusk: number, day: number, night: number]) => l.dusk * values[0] + l.day * values[1] + l.night * values[2]
 
-const FOG: Shades = ['#4a3058', '#b4cfe2', '#11152f']
+const FOG: Shades = ['#4a3058', '#a3c4de', '#11152f']
+const ZENITH: Shades = ['#141a44', '#2a78d4', '#050918']
+const HORIZON: Shades = ['#f0776c', '#a6cdec', '#27336b']
 /** What shows at the end of a tunnel */
 export const OUTSIDE: Shades = ['#ff9a78', '#e6f3ff', '#26305e']
 
@@ -46,8 +48,9 @@ export const lightUniforms = {
   uUp: { value: new Color(0, 0, 0) },
   uSun: { value: new Color(0, 0, 0) },
   uSunDir: { value: new Vector3(...DUSK.sun).normalize() },
-  /** The sky, off a road seen at a glancing angle */
-  uGlance: { value: new Color(0.42, 0.2, 0.26) },
+  /** The sky overhead, and low down */
+  uZenith: { value: new Color(ZENITH[0]) },
+  uHorizon: { value: new Color(HORIZON[0]) },
   uFog: { value: new Color(FOG[0]) },
   uLight: { value: new Color(OUTSIDE[0]) },
   /** What the sun sees, from `shadows.ts`; not there yet, or in a tunnel, `uShadowOn` is 0 */
@@ -68,7 +71,17 @@ uniform vec3 uSunDir;
 uniform highp sampler2DShadow uShadowMap;
 uniform mat4 uShadowMatrix;
 uniform float uShadowOn;
+uniform vec3 uZenith;
+uniform vec3 uHorizon;
 float shade = 1.0;
+vec3 skyAt(vec3 dir) {
+  return mix(uHorizon, uZenith, pow(smoothstep(0.0, 0.62, dir.y), 0.62));
+}
+// The sky, mirrored in something like glass: hardly, seen straight on, and much at a glancing angle
+vec3 mirrored(vec3 n, vec3 eye) {
+  vec3 to = reflect(-eye, n);
+  return skyAt(to) * smoothstep(-0.15, 0.12, to.y) * (0.05 + 0.95 * pow(1.0 - clamp(dot(n, eye), 0.0, 1.0), 5.0));
+}
 float sunlit(vec3 p, vec3 n) {
   if (uShadowOn < 0.5) return 1.0;
   // Off the surface by more, the more the light only grazes it: it would shade itself in stripes
@@ -114,7 +127,8 @@ export function setLight(l: Light, near = 0) {
   mix(u.uSun.value, [1.22, 1.12, 0.92], [0.1, 0.13, 0.22])
   // By night it's the moon
   u.uSunDir.value.set(...l.sun).normalize().lerp(MOON, l.night).normalize()
-  mix(u.uGlance.value, [0.3, 0.38, 0.46], [0.07, 0.09, 0.18]).add(new Color(0.42, 0.2, 0.26).multiplyScalar(l.dusk))
+  u.uZenith.value.set(blend(l, ZENITH))
+  u.uHorizon.value.set(blend(l, HORIZON))
   u.uFog.value.set(blend(l, FOG))
   u.uLight.value.set(blend(l, OUTSIDE))
   for (const f of listeners) f(l)

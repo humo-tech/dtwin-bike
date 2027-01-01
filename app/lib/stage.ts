@@ -1,5 +1,5 @@
 // The ride, in Three.js: the land, all that stands on it, and the cyclist, who is always in the middle
-import { Color, DirectionalLight, HemisphereLight, Mesh, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
+import { ACESFilmicToneMapping, Color, DirectionalLight, HemisphereLight, Mesh, PCFShadowMap, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three'
 import type { Course } from './course'
 import type { LngLat } from './geo'
 import { between, blend, onLight } from './light'
@@ -45,6 +45,8 @@ export interface RiderState {
 
 /** What's seen where the land and the sky aren't */
 const DARK = new Color('#3a1a0a')
+/** The curve darkens what's in the middle */
+const EXPOSURE = 1.1
 /** Sharper than this costs more than it shows */
 const SHARPEST = 2
 
@@ -56,6 +58,9 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
   // The soft one: in this version of Three.js PCFSoftShadowMap is only another name for it, with a warning
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = PCFShadowMap
+  // Applied at the very end (`post.ts`), to our shaders and Three.js's materials alike
+  renderer.toneMapping = ACESFilmicToneMapping
+  renderer.toneMappingExposure = EXPOSURE
   container.append(renderer.domElement)
   const post = new Post()
   const ground = new Ground(course)
@@ -86,7 +91,9 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
     toSun.set(-0.6, 0.8, 0.2).lerp(new Vector3(...l.sun).normalize(), l.day)
     sky.color.set(blend(l, ['#b9b4ff', '#dcecff', '#7f8ccc']))
     sky.groundColor.set(blend(l, ['#3a2a55', '#8c9a70', '#1c1a38']))
-    sky.intensity = between(l, [2, 2, 1.3])
+    // The rest of the sky's light comes from the environment
+    sky.intensity = between(l, [1.2, 1.1, 0.8])
+    scene.environmentIntensity = between(l, [0.9, 0.65, 1])
   })
   scene.add(ground.group, background.mesh, labels.group, cyclist.root, scenery.group, city.group, road.group, milestones.group, signs.group, water.group, streaks.group, sun, sun.target, sky)
 
@@ -135,6 +142,7 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
       camera.lookAt(...s.target)
       camera.rotateZ(-s.roll)
       camera.updateProjectionMatrix()
+      scene.environment = background.environment(renderer)
       post.render(renderer, scene, camera)
     },
     dispose() {

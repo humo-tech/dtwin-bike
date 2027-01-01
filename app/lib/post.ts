@@ -73,7 +73,10 @@ uniform sampler2D uOcclusion;
 varying vec2 vUv;
 void main() {
   vec3 color = texture2D(uPicture, vUv).rgb * texture2D(uOcclusion, vUv).r;
+  // The curve takes some of the colour out: put in first what it will take
+  color = max(vec3(0.0), mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, 1.16));
   gl_FragColor = vec4(color, 1.0);
+  #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`
 

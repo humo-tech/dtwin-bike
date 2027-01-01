@@ -136,6 +136,7 @@ void main() {
 
   vec3 base;
   vec3 glow = vec3(0.0);
+  float glassy = 0.03; // how much of a mirror it is
   float byDay = 0.06; // of the glow, what's left with the lamps off
 
   if (style == 5) {
@@ -205,6 +206,7 @@ void main() {
     vec3 light = lamp * isLit * dim * curtain * (0.75 + 0.35 * inside.y);
     float mask = mix(pane, cover * below, far);
     base = mix(base, window * frame, mask);
+    glassy = mix(glassy, 0.9 * frame, mask);
     glow += mask * frame * mix(light, lamp * busy * 0.55, far) * (tower ? 0.85 : 1.0);
 
     if (!house && !tower) {
@@ -228,6 +230,7 @@ void main() {
       float mullion = 1.0 - 0.8 * band(fract(vWall.x / 1.4), 0.0, 0.06, px.x / 1.4);
       float shelf = 0.7 + 0.3 * hash(floor(vWall * vec2(2.2, 2.6)) + seed);
       base = mix(vec3(0.16, 0.13, 0.22), vec3(0.3), front * 0.3);
+      glassy = 0.4 * front * mullion;
       glow = vec3(1.0, 0.80, 0.52) * front * mullion * shelf * 0.95;
       float sign = band(vWall.x, 0.2, len - 0.2, px.x) * band(vWall.y, 2.4, 3.05, px.y);
       base = mix(base, hue * 0.5, sign);
@@ -262,6 +265,8 @@ void main() {
   // At dusk a low sun, and violet sky everywhere else
   shade = sunlit(vFromRider, normalize(vNormal2));
   vec3 color = lit(base, normalize(vNormal2), vec3(0.15, 0.14, 0.29), vec3(0.05, 0.05, 0.10), vec3(0.62, 0.26, 0.20)) + glow * mix(byDay, 1.0, uLamp);
+  // Low down it's the houses opposite that are mirrored, not the sky
+  color += mirrored(normalize(vNormal2), normalize(uCamera - vFromRider)) * glassy * (0.35 + 0.65 * smoothstep(3.0, 25.0, vWall.y));
 
   color = mix(color, uFog, 0.88 * (1.0 - exp(-pow(length(vFromRider) / uHaze, 1.5))));
   gl_FragColor = vec4(color, 1.0);
