@@ -3,6 +3,7 @@
 import { BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, LineSegments, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DECK, buildBridge, runsOf, type BridgeParts } from './bridge'
+import type { Foliage } from './foliage'
 import { onLight } from './light'
 import { gradeColor, tunnelAt, valueAt, type Course } from './course'
 import { KINDS, findNodes, mouthAt, mouthFrom, nearestOn, type Line, type Node } from './crossroads'
@@ -48,7 +49,7 @@ export class Road {
     new CylinderGeometry(0.035, 0.035, 1.7, 6).rotateZ(Math.PI / 2).translate(0.8, 5.55, 0),
   ])
   private head = new SphereGeometry(0.2, 12, 8).scale(1.7, 0.55, 0.9).translate(1.6, 5.48, 0)
-  private roadside = new Roadside()
+  private roadside: Roadside
   private dark = new MeshStandardMaterial({ color: '#4b4870', roughness: 0.6 })
   private bulb = new MeshStandardMaterial({ color: '#ffe0b0', emissive: '#ffc070', emissiveIntensity: 2.5 })
   private box = new BoxGeometry(1, 1, 1)
@@ -56,7 +57,8 @@ export class Road {
 
   private unlight = onLight((l) => (this.bulb.emissiveIntensity = 2.5 * (1 - l.day)))
 
-  constructor(private course: Course, private loop: boolean) {
+  constructor(private course: Course, private loop: boolean, foliage: Foliage) {
+    this.roadside = new Roadside(foliage)
     this.material = roadMaterial(course.length)
     this.sideMaterials = KINDS.map((_, i) => {
       const m = this.material.clone()

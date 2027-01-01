@@ -8,6 +8,7 @@ import { between, blend, onLight } from './light'
 import { City } from './city'
 import { buildCyclist } from './cyclist'
 import { CornerSigns } from './cornerSigns'
+import { Foliage } from './foliage'
 import { Milestones } from './milestones'
 import { Road } from './road'
 import { Scenery } from './scenery'
@@ -38,9 +39,10 @@ export interface RiderState {
 }
 
 export function riderLayer(course: Course, loop: boolean, calm: boolean): CustomLayerInterface & { state?: RiderState; scenery: Scenery; city: City; road: Road; milestones: Milestones; signs: CornerSigns; water: Water; streaks: WindStreaks } {
-  const road = new Road(course, loop)
+  const foliage = new Foliage()
+  const road = new Road(course, loop, foliage)
   const city = new City()
-  const scenery = new Scenery()
+  const scenery = new Scenery(foliage)
   const milestones = new Milestones(course, loop, calm)
   const signs = new CornerSigns(course, loop)
   const water = new Water()
@@ -123,6 +125,7 @@ export function riderLayer(course: Course, loop: boolean, calm: boolean): Custom
     onRemove() {
       city.dispose()
       road.dispose()
+      foliage.dispose()
       milestones.dispose()
       signs.dispose()
       water.dispose()

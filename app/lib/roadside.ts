@@ -3,6 +3,7 @@
 // the streets and the buildings that are there
 import { AdditiveBlending, BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Vector3, type InstancedMesh, type Material } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { crown, spray, type Foliage } from './foliage'
 import { onLight } from './light'
 import { nearestOn, type Line, type XY } from './crossroads'
 import { sampleElevation } from './dem'
@@ -173,22 +174,21 @@ const merged = (parts: BufferGeometry[]) =>
     return g
   }))
 
-/** Three canes and their leaves */
-const bamboo = () =>
-  merged([0, 1, 2].flatMap((i) => {
-    const [x, z] = [Math.cos(i * 2.2) * 0.45, Math.sin(i * 2.2) * 0.45]
-    const h = 6.2 + chance(i, 91) * 2
-    return [
-      white(new CylinderGeometry(0.035, 0.055, h, 6).translate(x, h / 2, z), i % 2 ? '#7fa65a' : '#5f8f55'),
-...Array.from({ length: 13 }, (_, j) => {
-        // Sprays of narrow leaves, drooping, thickest two thirds up
-        const t = 0.36 + (j / 12) * 0.68
-        const a = j * 2.4 + i * 1.1
-        const out = 0.2 + Math.sin(Math.min(1, (t - 0.3) * 1.35) * Math.PI) * 0.6
-        return white(new IcosahedronGeometry(1, 0).scale(0.62, 0.085, 0.2).rotateZ(-0.45).rotateY(-a).translate(x + Math.cos(a) * out, h * t, z + Math.sin(a) * out), ['#3f8a58', '#6fb56a', '#8fc872'][j % 3]!)
-      }),
-    ]
-  }))
+/** Three canes, and apart from them their leaves */
+const CANES = [0, 1, 2].map((i) => {
+  const [x, z] = [Math.cos(i * 2.2) * 0.45, Math.sin(i * 2.2) * 0.45]
+  const h = 6.2 + chance(i, 91) * 2
+  return { i, x, z, h }
+})
+const canes = () => merged(CANES.map(({ i, x, z, h }) => white(new CylinderGeometry(0.035, 0.055, h, 6).translate(x, h / 2, z), i % 2 ? '#7fa65a' : '#5f8f55')))
+const bambooLeaves = () =>
+  spray(CANES.flatMap(({ i, x, z, h }) => Array.from({ length: 22 }, (_, j) => {
+    // Drooping, longest two thirds up
+    const t = 0.36 + (j / 21) * 0.64
+    return { at: new Vector3(x, h * t, z), turn: j * 2.4 + i * 1.1, long: 0.7 + Math.sin(Math.min(1, (t - 0.3) * 1.35) * Math.PI) * 1, shade: 0.7 + (j % 3) * 0.15 }
+  })))
+
+const BAMBOO = new Color('#6fb56a')
 
 const sunflower = () => {
   const petals = Array.from({ length: 10 }, (_, i) => white(new PlaneGeometry(0.1, 0.17).translate(0, 0.17, 0).rotateZ((i * Math.PI) / 5), '#ffc21f'))
@@ -217,14 +217,16 @@ export class Roadside {
       ...[0, 1, 2, 3, 4].map((i) => white(new CylinderGeometry(0.1, 0.03, 0.045, 7).rotateX(0.5).translate(Math.cos(i * 2.4) * 0.26, 0.8 + chance(i, 12) * 0.3, Math.sin(i * 2.4) * 0.26), '#ffffff')),
     ]),
     sunflower: sunflower(),
-    bamboo: bamboo(),
-    blossom: merged(Array.from({ length: 11 }, (_, i) => {
+    bamboo: canes(),
+    bambooLeaves: bambooLeaves(),
+    blossom: mergeGeometries(Array.from({ length: 11 }, (_, i) => {
       const y = 0.12 + chance(i, 14) * 0.36
       const r = Math.sqrt(Math.max(0, 0.29 - y * y)) + 0.02
-      return new IcosahedronGeometry(0.12, 0).translate(Math.cos(i * 2.4) * r, y, Math.sin(i * 2.4) * r)
+      return crown(8, 0.75, i).scale(0.3, 0.3, 0.3).translate(Math.cos(i * 2.4) * r, y, Math.sin(i * 2.4) * r)
     })),
     rock: new IcosahedronGeometry(0.5, 0).scale(1, 0.62, 0.8),
-    bush: new IcosahedronGeometry(0.5, 1),
+    bush: crown(26, 0.5),
+    crown: crown(54, 0.42),
     trunk: new CylinderGeometry(0.07, 0.11, 3.6, 7).translate(0, 1.8, 0),
     pole: mergeGeometries([
       new CylinderGeometry(0.11, 0.17, 9.6, 10).translate(0, 4.8, 0),
@@ -243,7 +245,7 @@ export class Roadside {
   }
   private material = {
     blades: new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, emissive: '#16343a', emissiveIntensity: 0.55 }),
-    leaves: new MeshStandardMaterial({ roughness: 0.95, flatShading: true, emissive: '#10302c', emissiveIntensity: 0.5 }),
+    rock: new MeshStandardMaterial({ roughness: 0.95, flatShading: true, emissive: '#10302c', emissiveIntensity: 0.5 }),
     wood: new MeshStandardMaterial({ color: '#4a3a55', roughness: 0.9 }),
     concrete: new MeshStandardMaterial({ color: '#8d879f', roughness: 0.9 }),
     white: new MeshStandardMaterial({ color: '#e8e6f5', roughness: 0.6, emissive: '#8a86a8', emissiveIntensity: 0.3 }),
@@ -254,11 +256,13 @@ export class Roadside {
     wire: new LineBasicMaterial({ color: '#0c0d1c' }),
   }
 
+  constructor(private foliage: Foliage) {}
+
   private unlight = onLight((l) => {
     this.material.glow.opacity = 0.13 * (1 - l.day)
     // Lit up at dusk; by day the sun does it
     this.material.blades.emissiveIntensity = 0.55 * (l.dusk + l.night * 0.6)
-    this.material.leaves.emissiveIntensity = 0.5 * (l.dusk + l.night * 0.5)
+    this.material.rock.emissiveIntensity = 0.5 * (l.dusk + l.night * 0.5)
     this.material.glint.emissiveIntensity = 1.8 - 1.4 * l.day
   })
 
@@ -492,9 +496,12 @@ export class Roadside {
     add(g.grass, m.blades, stands.grass)
     add(g.pampas, m.blades, stands.pampas)
     for (const k of ['flower', 'cosmos', 'sasa', 'fern', 'sunflower', 'bamboo'] as const) add(g[k], m.blades, stands[k])
-    add(g.blossom, m.leaves, stands.blossom)
-    add(g.rock, m.leaves, stands.rock)
-    add(g.bush, m.leaves, [...stands.bush, ...stands.crown])
+    const f = this.foliage
+    add(g.bambooLeaves, f.bamboo, stands.bamboo.map(({ m, c }) => ({ m, c: BAMBOO.clone().multiply(c!) })))
+    add(g.blossom, f.florets, stands.blossom)
+    add(g.rock, m.rock, stands.rock)
+    add(g.bush, f.broad, stands.bush)
+    add(g.crown, f.broad, stands.crown)
     add(g.trunk, m.wood, stands.trunk)
     add(g.pole, m.concrete, stands.pole)
     add(g.drum, m.concrete, stands.drum)

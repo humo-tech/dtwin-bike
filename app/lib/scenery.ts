@@ -1,6 +1,7 @@
 // Trees beside the road, where OpenStreetMap has woods. Rebuilt around the rider as they go.
-import { Color, ConeGeometry, CylinderGeometry, Group, IcosahedronGeometry, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
+import { Color, CylinderGeometry, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
 import type { Position } from 'geojson'
+import { conifer, crown, type Foliage } from './foliage'
 import { headingAt, pointAt, valueAt, type Course } from './course'
 import { offset, type LngLat } from './geo'
 import type { maplibregl } from './map'
@@ -53,11 +54,13 @@ export class Scenery {
   readonly group = new Group()
   /** Where the group's origin is */
   anchor?: { at: LngLat; altitude: number }
-  private crowns = new InstancedMesh(new ConeGeometry(1, 1, 7).translate(0, 0.5, 0), new MeshStandardMaterial({ roughness: 0.9, flatShading: true }), MAX_TREES)
-  private rounds = new InstancedMesh(new IcosahedronGeometry(1, 1).translate(0, 1, 0), new MeshStandardMaterial({ roughness: 0.9, flatShading: true }), MAX_TREES)
+  private crowns: InstancedMesh
+  private rounds: InstancedMesh
   private trunks = new InstancedMesh(new CylinderGeometry(0.14, 0.2, 1, 5).translate(0, 0.5, 0), new MeshStandardMaterial({ color: '#3a2c48' }), MAX_TREES)
 
-  constructor() {
+  constructor(foliage: Foliage) {
+    this.crowns = new InstancedMesh(conifer(), foliage.needles, MAX_TREES)
+    this.rounds = new InstancedMesh(crown(54, 0.42).scale(2, 2, 2).translate(0, 1, 0), foliage.broad, MAX_TREES)
     for (const m of [this.crowns, this.rounds, this.trunks]) {
       m.count = 0
       m.frustumCulled = false // the camera's matrix is MapLibre's, not one Three can cull by
@@ -106,7 +109,7 @@ export class Scenery {
         const broad = (Math.sin(k / 9) + Math.sin(k / 23 + 1)) * 0.28 + 0.45 + (i % 2 ? 0.12 : -0.12)
         if (hash(seed + 0.4) > broad) {
           this.crowns.setMatrixAt(cones, m.compose(pos.clone().setY(pos.y + h * 0.2), q, new Vector3(h * 0.24, h * 0.85, h * 0.24)))
-          this.crowns.setColorAt(cones++, color.setHSL(0.47 + hash(seed + 0.8) * 0.09, 0.42, 0.2 + hash(seed + 0.9) * 0.12))
+          this.crowns.setColorAt(cones++, color.setHSL(0.41 + hash(seed + 0.8) * 0.09, 0.42, 0.2 + hash(seed + 0.9) * 0.12))
         } else {
           const w = h * (0.26 + hash(seed + 0.5) * 0.1)
           this.rounds.setMatrixAt(rounds, m.compose(pos.clone().setY(pos.y + h * 0.22), q, new Vector3(w, h * 0.33, w)))

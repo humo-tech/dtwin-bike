@@ -1,0 +1,28 @@
+import { expect, it } from 'vitest'
+import { conifer, crown, shrink, type Level } from '../app/lib/foliage'
+
+it('keeps as much of a leaf picture opaque in its smaller copies', () => {
+  const size = 64
+  const data = new Uint8ClampedArray(size * size * 4).fill(200)
+  // Blotches of leaf, a third of it or so, no two rows of them alike
+  for (let i = 0; i < size * size; i++) data[i * 4 + 3] = Math.sin((i % size) * 0.9) + Math.cos(Math.floor(i / size) * 0.73) > 0.5 ? 255 : 0
+  const share = (l: Level) => l.data.filter((v, i) => i % 4 === 3 && v >= 128).length / (l.width * l.height)
+  const levels = shrink({ data, width: size, height: size })
+  expect(levels.map((l) => l.width)).toEqual([64, 32, 16, 8, 4, 2, 1])
+  for (const l of levels.slice(1, 4)) expect(Math.abs(share(l) - share(levels[0]!))).toBeLessThan(0.08)
+  expect(levels[3]!.data[0]).toBe(200)
+})
+
+it('lights a crown as a ball, and keeps it to its size', () => {
+  for (const [g, centre, reach] of [[crown(54, 0.42), 0, 0.7], [conifer(), 0.5, 1.25]] as const) {
+    const [p, n] = [g.attributes.position!, g.attributes.normal!]
+    expect(n.count).toBe(p.count)
+    let out = 0
+    for (let i = 0; i < p.count; i++) {
+      expect(Math.hypot(p.getX(i), p.getY(i) - centre, p.getZ(i))).toBeLessThan(reach)
+      expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1)
+      if (n.getX(i) * p.getX(i) + n.getZ(i) * p.getZ(i) > -1e-3) out++
+    }
+    expect(out / p.count).toBeGreaterThan(0.93)
+  }
+})
