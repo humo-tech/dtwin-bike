@@ -28,8 +28,17 @@ describe('bonesAt', () => {
   })
   it('moves the blades against each other', () => {
     const { blades } = bonesAt(Math.PI / 2, 0.5, 0.5)
-    expect(blades[0]).toBeLessThan(0)
+    expect(blades[0]).toBeGreaterThan(0)
     expect(blades[1]).toBeCloseTo(-blades[0]!)
+  })
+  it('pulls with the arm of the side whose leg comes up', () => {
+    for (const [i, up] of [[0, -Math.PI / 2], [1, Math.PI / 2]] as const) {
+      const [now, later, down] = [bonesAt(up, 0.5, 1), bonesAt(up + 0.1, 0.5, 1), bonesAt(up + Math.PI, 0.5, 1)]
+      expect(later.legs[i]!.pedal.y).toBeGreaterThan(now.legs[i]!.pedal.y)
+      expect(now.blades[i]).toBeLessThan(0)
+      expect(now.arms[i]!.top.z).toBeGreaterThan(down.arms[i]!.top.z + 0.01)
+      expect(now.arms[i]!.joint.z).toBeGreaterThan(down.arms[i]!.joint.z + 0.01)
+    }
   })
 })
 

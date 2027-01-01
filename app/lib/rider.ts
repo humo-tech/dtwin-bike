@@ -61,7 +61,7 @@ export function bonesAt(crank: number, effort: number, sway: number): Bones {
   const sink = Math.sin(right - 0.5) * much
   const ahead = Math.cos(right) * much
   const pelvis: Bone = { rest: v(0, 1.04, 0.265), at: v(0.006 * sink, 1.04, 0.265), turn: new Quaternion().setFromEuler(new Euler(0, 0.06 * ahead, -0.055 * sink)) }
-  const chest: Bone = { rest: v(0, 1.25, -0.05), at: v(0.004 * sink, 1.25 + 0.003 * Math.cos(2 * right), -0.05), turn: new Quaternion().setFromEuler(new Euler(0, -0.035 * ahead, 0.035 * sink)) }
+  const chest: Bone = { rest: v(0, 1.25, -0.05), at: v(0.004 * sink, 1.25 + 0.003 * Math.cos(2 * right), -0.05), turn: new Quaternion().setFromEuler(new Euler(0, 0.05 * Math.sin(right) * much, 0.035 * sink)) }
   const sides = [-1, 1]
   const legs = sides.map((side): Leg => {
     const a = side > 0 ? right : crank
@@ -72,12 +72,12 @@ export function bonesAt(crank: number, effort: number, sway: number): Bones {
     const hip = carry(pelvis, v(side * 0.085, 1, 0.245))
     return { side, pedal, tilt, push: Math.max(0, Math.sin(a + 0.2)) * (0.5 + 0.5 * effort), calf: Math.max(0, Math.sin(a - 0.6)) * (0.5 + 0.5 * effort), ...bend(hip, ankle, THIGH, SHANK, v(0, 0.3, -1)) }
   })
-  // The arm pulls at the bar against the leg of its own side, and draws the blade back
-  const blades = sides.map((side) => -Math.sin((side > 0 ? right : crank) - 0.3) * Math.min(1, much))
+  // The arm pulls while the leg of its own side comes up: blade and shoulder go back, and the elbow with them
+  const blades = sides.map((side) => Math.sin(side > 0 ? right : crank) * Math.min(1, much))
   const shrug = blades.map((b, i) => v(sides[i]! * 0.004 * b, -0.005 * b, -0.014 * b))
   const arms = sides.map((side, i): Arm => ({
     side,
-    ...bend(carry(chest, v(side * 0.16, 1.285, -0.19)).add(shrug[i]!), v(side * 0.198, 0.995, -0.525), UPPER, FORE, v(side * 0.75, -0.6, 0.35)),
+    ...bend(carry(chest, v(side * 0.16, 1.285, -0.19)).add(shrug[i]!), v(side * 0.198, 0.995, -0.525), UPPER, FORE, v(side * (0.75 + 0.2 * blades[i]!), -0.6, 0.35 - 0.4 * blades[i]!)),
   }))
   return { pelvis, chest, legs, arms, blades, shrug }
 }
