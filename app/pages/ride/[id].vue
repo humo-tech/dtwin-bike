@@ -7,6 +7,7 @@ import { encodeRide, type Sample } from '~/lib/fit'
 import { HeartRateMonitor, PowerMeter, Trainer, hasWebBluetooth, type TrainerData } from '~/lib/ftms'
 import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
+import { keepKeys, loadKeys } from '~/lib/keys'
 import { findLandmarks } from '~/lib/landmarks'
 import { blend, DAY, DUSK, lightNow, NIGHT, OUTSIDE } from '~/lib/light'
 import { createMap, maplibregl, setAir, slimRoads } from '~/lib/map'
@@ -16,6 +17,7 @@ import { riderLayer } from '~/lib/riderLayer'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 import { lightAt } from '~/lib/sun'
 import { Voice } from '~/lib/voice'
+import { coachLine, type Keys } from '#shared/coachLine'
 
 const { hasServer } = useRuntimeConfig().public
 const SETTINGS_KEY = 'dtwin-bike:settings'
@@ -46,7 +48,11 @@ const meterName = ref('')
 /** Counts the times out of a tunnel into the light */
 const flash = ref(0)
 /** Both keys are on the server */
-const canSpeak = ref(false)
+const serverSpeaks = ref(false)
+/** The rider's own, where there is no server */
+const keys = shallowRef<Keys>()
+const keyForm = reactive({ gemini: '', tts: '', remember: false })
+const canSpeak = computed(() => serverSpeaks.value || !!keys.value)
 const line = ref('')
 /** What a tunnel's end flashes with */
 const outside = ref(OUTSIDE[0])
@@ -181,7 +187,9 @@ async function finish() {
 
 function speak(cue: Cue) {
   if (!canSpeak.value || !settings.coach) return
-  voice ??= new Voice()
+  voice ??= new Voice((body, signal) =>
+    keys.value ? coachLine(JSON.stringify(body), keys.value, 'Laomedeia') : $fetch<{ text: string; audio: string }>('/api/voice/coach', { method: 'POST', body, signal, retry: 0 }),
+  )
   voice.onLine = (text) => (line.value = text)
   voice.onError = (message) => (error.value = `声がけを作れません: ${message}`)
   voice.say(cue, {
@@ -207,6 +215,21 @@ function listen(c: Course, s: number) {
   const cue = coach.tick({ time: hud.time, s, odo: hud.odo, speed: hud.speed / 3.6, power: hud.power, grade: hud.grade, hr: hud.hr })
   if (cue) speak(cue)
   else void voice?.next()
+}
+
+function useKeys() {
+  keys.value = { gemini: keyForm.gemini.trim(), tts: keyForm.tts.trim() || undefined }
+  keepKeys(keys.value, keyForm.remember)
+  Object.assign(keyForm, { gemini: '', tts: '' })
+  error.value = ''
+}
+
+function forgetKeys() {
+  keepKeys(undefined, false)
+  keys.value = undefined
+  voice?.close()
+  voice = undefined
+  line.value = ''
 }
 
 function exportFit() {
@@ -409,6 +432,7 @@ watch([rush, () => settings.sky], air)
 const minute = setInterval(() => settings.sky === 'now' && air(), 60_000)
 
 onMounted(async () => {
+  if (!hasServer) keys.value = loadKeys()?.keys
   bluetooth.value = hasWebBluetooth()
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}'))
@@ -435,7 +459,7 @@ onMounted(async () => {
     air()
     start(c)
   })
-  if (hasServer) canSpeak.value = await $fetch('/api/voice/status').then((r) => r.configured, () => false)
+  if (hasServer) serverSpeaks.value = await $fetch('/api/voice/status').then((r) => r.configured, () => false)
   window.addEventListener('keydown', onKey)
   document.addEventListener('visibilitychange', onVisible)
 })
@@ -507,6 +531,23 @@ onBeforeUnmount(() => {
             <label>体重 <input v-model.number="settings.rider" type="number" min="30" max="200" /> kg</label>
             <label>バイク <input v-model.number="settings.bike" type="number" min="4" max="40" /> kg</label>
           </div>
+          <details v-if="!hasServer">
+            <summary>AI コーチの声がけ{{ keys ? '（使えます）' : '' }}</summary>
+            <template v-if="keys">
+              <p class="muted">API キーはこのブラウザの中だけにあります。</p>
+              <button @click="forgetKeys">キーを消す</button>
+            </template>
+            <form v-else @submit.prevent="useKeys">
+              <p class="muted">自分の API キーを入れると、コーチが話します。キーはこのブラウザから Google にだけ送られます。料金はキーの持ち主にかかります。</p>
+              <label>Gemini のキー <input v-model="keyForm.gemini" type="password" required autocomplete="off" spellcheck="false" /></label>
+              <p class="muted"><a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener">Google AI Studio で作る</a></p>
+              <label>Text-to-Speech のキー（任意） <input v-model="keyForm.tts" type="password" autocomplete="off" spellcheck="false" /></label>
+              <p class="muted">Gemini が混雑や上限で話せないときの予備</p>
+              <label><input v-model="keyForm.remember" type="checkbox" /> このブラウザに覚えておく</label>
+              <p class="muted">{{ keyForm.remember ? '共用の端末では使わないでください。' : 'タブを閉じると消えます。' }}</p>
+              <button>使う</button>
+            </form>
+          </details>
         </section>
 
         <section class="panel" aria-labelledby="view">
@@ -561,6 +602,9 @@ p { margin: 0; }
 .controls input[type='number'] { width: 58px; }
 .controls [aria-pressed='true'] { border-color: var(--accent); }
 details label { display: block; margin-top: 8px; }
+details input[type='password'] { width: 100%; }
+details p { margin-top: 4px; }
+details button { margin-top: 8px; }
 details input[type='range'] { width: 100%; }
 /* Just above the profile: both say where you are */
 .corner { position: absolute; right: 14px; bottom: 138px; }

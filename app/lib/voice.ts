@@ -1,4 +1,5 @@
-// Has the coach's lines written and spoken by the server, and plays them one at a time
+// Has the coach's lines written and spoken, and plays them one at a time
+import { Busy } from '#shared/coachLine'
 import { rank, type Cue } from './coach'
 
 /** A line that took longer than this is about somewhere already behind */
@@ -20,6 +21,8 @@ export class Voice {
   private missed = 0
   private stop = new AbortController()
 
+  constructor(private ask: (body: object, signal: AbortSignal) => Promise<{ text: string; audio: string }>) {}
+
   say(cue: Cue, ride: object) {
     const held = this.waiting && performance.now() - this.waiting.at < WAIT_MS ? this.waiting : undefined
     if (!held || rank(cue) >= rank(held.cue)) this.waiting = { cue, ride, at: performance.now() }
@@ -37,12 +40,8 @@ export class Voice {
     this.busy = true
     const asked = performance.now()
     try {
-      const { text, audio } = await $fetch<{ text: string; audio: string }>('/api/voice/coach', {
-        method: 'POST',
-        body: { cue: w.cue, ride: w.ride, recent: this.recent },
-        signal: this.stop.signal,
-        retry: 0,
-      })
+      const { text, audio } = await this.ask({ cue: w.cue, ride: w.ride, recent: this.recent }, this.stop.signal)
+      if (this.stop.signal.aborted) return
       this.missed = 0
       if (w.cue.kind !== 'finish' && performance.now() - asked > STALE_MS) return
       this.recent = [...this.recent, text].slice(-4)
@@ -51,7 +50,7 @@ export class Voice {
     } catch (e) {
       if (this.stop.signal.aborted) return
       const { statusCode, statusMessage, message } = e as Error & { statusCode?: number; statusMessage?: string }
-      if (statusCode === 503 && ++this.missed < MISSES) console.warn('Coach:', statusMessage)
+      if ((statusCode === 503 || e instanceof Busy) && ++this.missed < MISSES) console.warn('Coach:', statusMessage)
       else this.onError(statusMessage ?? message)
     } finally {
       this.busy = false

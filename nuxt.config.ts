@@ -1,4 +1,4 @@
-// On GitHub Pages there are only files: no Garmin, no coach's voice
+// On GitHub Pages there are only files: no Garmin, and a coach only with the rider's own keys
 const pages = process.env.NITRO_PRESET === 'github_pages'
 
 export default defineNuxtConfig({

@@ -1,6 +1,6 @@
 # dtwin bike
 
-実在の道を、実際の勾配で走るスマートトレーナー用 Web アプリ。公開版: <https://humo-tech.github.io/dtwin_bike/>（Garmin 連携と AI コーチの声がけは手元で動かすときだけ）
+実在の道を、実際の勾配で走るスマートトレーナー用 Web アプリ。公開版: <https://humo-tech.github.io/dtwin_bike/>（Garmin 連携は手元で動かすときだけ。AI コーチの声がけには自分の API キーが要る）
 
 ```bash
 pnpm install
@@ -21,7 +21,7 @@ pnpm test && pnpm typecheck
 
 `main` に push すると、テストのあと `.github/workflows/pages.yml` が公開する。最初に一度だけ、リポジトリの Settings → Pages → Source を「GitHub Actions」にする。
 
-Pages はファイルを配るだけなので、サーバーの要る Garmin 連携と AI コーチの声がけは出ない（API キーも要らず、公開物にも入らない）。それ以外は同じで、ルートと走行記録は見る人それぞれのブラウザに保存される。手元で作るには `pnpm build:pages`（`.output/public` にできる）。
+Pages はファイルを配るだけなので、サーバーの要る Garmin 連携は出ない。AI コーチの声がけは、使う人が走行画面の「走る前の準備」に自分の API キーを入れると使える。キーはそのブラウザにだけ残り（既定ではタブを閉じるまで）、ブラウザから Google に直接送られる。公開物にキーは入らない。GitHub の Secrets にも入れないこと（ビルドすると誰でも読めるファイルに入ってしまう）。「覚えておく」を選ぶと、同じ `<ユーザー名>.github.io` の他のページからも読める場所に残る。それ以外は同じで、ルートと走行記録は見る人それぞれのブラウザに保存される。手元で作るには `pnpm build:pages`（`.output/public` にできる）。
 
 ## データ
 
@@ -46,7 +46,7 @@ Pages はファイルを配るだけなので、サーバーの要る Garmin 連
 
 ## AI コーチの声がけ
 
-登りの手前と頂上、5 km ごとのラップ、残り 1 km、ゴール、パワーや心拍の変化、地名や名所のそばで、コーチがひとこと話す（設定で切れる）。いつ話すかはアプリが決め（`app/lib/coach.ts`）、言葉は Gemini API（`gemini-3.5-flash-lite`。混雑時は `gemini-3.1-flash-lite`）、声は Gemini の音声合成（`gemini-3.8-flash-lite-tts`、だめなら `gemini-3.8-flash-tts`）が場面に合わせた話し方で作る。混雑や回数制限で使えないときは、Google Cloud Text-to-Speech の Chirp 3 HD が同じ名前の声で代わる（`server/api/voice/coach.post.ts`）。1 回ごとに両方の料金がかかる。
+登りの手前と頂上、5 km ごとのラップ、残り 1 km、ゴール、パワーや心拍の変化、地名や名所のそばで、コーチがひとこと話す（設定で切れる）。いつ話すかはアプリが決め（`app/lib/coach.ts`）、言葉は Gemini API（`gemini-3.5-flash-lite`。混雑時は `gemini-3.1-flash-lite`）、声は Gemini の音声合成（`gemini-3.8-flash-lite-tts`、だめなら `gemini-3.8-flash-tts`）が場面に合わせた話し方で作る。混雑や回数制限で使えないときは、Google Cloud Text-to-Speech の Chirp 3 HD が同じ名前の声で代わる（`shared/coachLine.ts`）。1 回ごとに両方の料金がかかる。
 
 1. 文章: [Google AI Studio](https://aistudio.google.com/api-keys) で API キーを作り、`.env` の `NUXT_GEMINI_API_KEY` に入れる
 2. 声: Google Cloud で Text-to-Speech API を有効にし、その API だけに制限した API キーを `.env` の `NUXT_GOOGLE_TTS_API_KEY` に入れる。声は `NUXT_COACH_VOICE` で変えられる（既定は `Laomedeia`＝元気な女声。ほかに `Sulafat`＝温かい女声、 `Achird`＝親しみやすい男声、`Puck`＝明るい男声など）。Gemini の無料枠では音声はモデルごとに 1 分 3 回・1 日 10 回まで（2027 年 1 月時点）。足りなければキーのプロジェクトで課金を有効にする
