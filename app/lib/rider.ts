@@ -116,10 +116,11 @@ export const LEG: Build = {
     { s: 0.34, t: Math.PI - 0.65, up: 0.08, down: 0.05, round: 0.65, high: 0.006, more: 0.003, by: 'push' },
     { s: 0.2, t: -Q, up: 0.12, down: 0.14, round: 0.9, high: 0.007, more: 0.003, by: 'calf' },
     { s: 0.43, t: Q, up: 0.04, down: 0.035, round: 0.65, high: 0.004, more: 0.012, by: 'bent' },
-    // The calf: one round belly, the inner head a little lower and fuller, running out into the tendon
-    { s: 0.55, t: -Q, up: 0.075, down: 0.085, round: 0.95, high: 0.013, more: 0.003, by: 'calf' },
-    { s: 0.56, t: -Q - 0.6, up: 0.065, down: 0.06, round: 0.65, high: 0.007, more: 0.003, by: 'calf' },
-    { s: 0.535, t: -Q + 0.6, up: 0.06, down: 0.055, round: 0.65, high: 0.005, more: 0.002, by: 'calf' },
+    // The calf: a round belly with two heads on it, the inner one lower and fuller, with a shallow furrow between them
+    { s: 0.55, t: -Q, up: 0.075, down: 0.08, round: 0.95, high: 0.007, more: 0.002, by: 'calf' },
+    { s: 0.565, t: -Q - 0.62, up: 0.065, down: 0.042, round: 0.52, high: 0.017, more: 0.006, by: 'calf' },
+    { s: 0.54, t: -Q + 0.62, up: 0.06, down: 0.038, round: 0.48, high: 0.014, more: 0.005, by: 'calf' },
+    { s: 0.58, t: -Q, up: 0.05, down: 0.05, round: 0.2, high: -0.005, more: -0.003, by: 'calf' },
     { s: 0.55, t: Q - 0.6, up: 0.07, down: 0.11, round: 0.5, high: 0.003 },
     { s: 0.83, t: 0, up: 0.014, down: 0.014, round: 0.4, high: 0.006 },
     { s: 0.825, t: Math.PI, up: 0.014, down: 0.014, round: 0.4, high: 0.007 },
@@ -230,7 +231,7 @@ export function limbSkin({ upper, lower, girth, muscles, colour }: Build): Skin<
   const [at, along, front, across] = [v(0, 0, 0), v(0, 0, 0), v(0, 0, 0), v(0, 0, 0)]
   return {
     rings: marks.length,
-    colors: shaded(marks.length, rest, (i) => colour(marks[i]!), 0.12),
+    colors: shaded(marks.length, rest, (i) => colour(marks[i]!), 0.38),
     place({ chain: { top, joint, end }, side, push = 0, calf = 0 }, out) {
       const a = joint.clone().sub(top).normalize()
       const b = end.clone().sub(joint).normalize()
