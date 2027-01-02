@@ -19,6 +19,39 @@ export interface Sample {
 }
 
 const SEMI = 2 ** 31 / 180
+const LAP_M = 5000
+
+interface Lap {
+  /** Epoch ms and metres ridden, to the very metre: between two samples, as a rule */
+  from: { t: number; dist: number }
+  to: { t: number; dist: number }
+  samples: Sample[]
+  /** Seconds ridden, without the pauses */
+  timer: number
+}
+
+/** A lap for every five kilometres ridden, and one for what's left */
+export function lapsOf(samples: Sample[]): Lap[] {
+  const end = samples.at(-1)!
+  const laps: Lap[] = []
+  let lap: Lap = { from: samples[0]!, to: end, samples: [samples[0]!], timer: 0 }
+  for (let i = 1; i < samples.length; i++) {
+    const [a, b] = [samples[i - 1]!, samples[i]!]
+    // Paused time leaves gaps between the 1 s samples
+    const riding = b.t - a.t < 5000
+    let t = a.t
+    for (let mark = (Math.floor(a.dist / LAP_M) + 1) * LAP_M; mark <= b.dist && mark < end.dist; mark += LAP_M) {
+      const at = { t: a.t + ((b.t - a.t) * (mark - a.dist)) / (b.dist - a.dist), dist: mark }
+      if (riding) lap.timer += (at.t - t) / 1000
+      t = at.t
+      laps.push({ ...lap, to: at })
+      lap = { from: at, to: end, samples: [], timer: 0 }
+    }
+    if (riding) lap.timer += (b.t - t) / 1000
+    lap.samples.push(b)
+  }
+  return [...laps, lap]
+}
 
 /** A ride as a FIT activity (a virtual ride), as Garmin Connect's file import takes it */
 export function encodeRide(samples: Sample[], climb: number): Uint8Array {
@@ -31,24 +64,8 @@ export function encodeRide(samples: Sample[], climb: number): Uint8Array {
   const M = Profile.MesgNum
   const start = new Date(first.t)
   const end = new Date(last.t)
-  // Paused time leaves gaps between the 1 s samples
-  let timer = 0
-  for (let i = 1; i < samples.length; i++) {
-    const dt = (samples[i]!.t - samples[i - 1]!.t) / 1000
-    if (dt < 5) timer += dt
-  }
-  const mean = (f: (s: Sample) => number | undefined) => {
-    const v = samples.map(f).filter((x): x is number => x !== undefined)
-    return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : undefined
-  }
-  const max = (f: (s: Sample) => number | undefined) => {
-    let m: number | undefined
-    for (const s of samples) {
-      const v = f(s)
-      if (v !== undefined && (m === undefined || v > m)) m = v
-    }
-    return m
-  }
+  const laps = lapsOf(samples)
+  const timer = laps.reduce((sum, l) => sum + l.timer, 0)
   const defined = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
 
   write(M.FILE_ID, { type: 'activity', manufacturer: 'development', product: 1, serialNumber: 1, timeCreated: start })
@@ -72,27 +89,39 @@ export function encodeRide(samples: Sample[], climb: number): Uint8Array {
     )
   }
   write(M.EVENT, { timestamp: end, event: 'timer', eventType: 'stopAll' })
-  const summary = defined({
-    timestamp: end,
-    startTime: start,
-    startPositionLat: Math.round(first.lat * SEMI),
-    startPositionLong: Math.round(first.lng * SEMI),
-    totalElapsedTime: (last.t - first.t) / 1000,
-    totalTimerTime: timer,
-    totalDistance: last.dist - first.dist,
-    totalAscent: Math.round(climb),
-    avgPower: mean((s) => s.power),
-    maxPower: Math.round(max((s) => s.power)!),
-    avgCadence: mean((s) => s.cadence),
-    avgHeartRate: mean((s) => s.hr),
-    maxHeartRate: max((s) => s.hr),
-    enhancedAvgSpeed: timer ? (last.dist - first.dist) / timer : 0,
-    enhancedMaxSpeed: max((s) => s.speed),
-    sport: 'cycling',
-    subSport: 'virtualActivity',
-  })
-  write(M.LAP, { ...summary, messageIndex: 0 })
-  write(M.SESSION, { ...summary, messageIndex: 0, firstLapIndex: 0, numLaps: 1, trigger: 'activityEnd' })
+  const summary = ({ from, to, samples, timer }: Lap, climb: number) => {
+    const all = (f: (s: Sample) => number | undefined) => samples.map(f).filter((x): x is number => x !== undefined)
+    const mean = (f: (s: Sample) => number | undefined) => {
+      const v = all(f)
+      return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : undefined
+    }
+    const max = (f: (s: Sample) => number | undefined) => all(f).reduce<number | undefined>((m, v) => (m === undefined || v > m ? v : m), undefined)
+    const [a, b] = [samples[0] ?? first, samples.at(-1) ?? last]
+    return defined({
+      timestamp: new Date(to.t),
+      startTime: new Date(from.t),
+      startPositionLat: Math.round(a.lat * SEMI),
+      startPositionLong: Math.round(a.lng * SEMI),
+      endPositionLat: Math.round(b.lat * SEMI),
+      endPositionLong: Math.round(b.lng * SEMI),
+      totalElapsedTime: (to.t - from.t) / 1000,
+      totalTimerTime: timer,
+      totalDistance: to.dist - from.dist,
+      totalAscent: Math.round(climb),
+      avgPower: mean((s) => s.power),
+      maxPower: Math.round(max((s) => s.power) ?? 0),
+      avgCadence: mean((s) => s.cadence),
+      avgHeartRate: mean((s) => s.hr),
+      maxHeartRate: max((s) => s.hr),
+      enhancedAvgSpeed: timer ? (to.dist - from.dist) / timer : 0,
+      enhancedMaxSpeed: max((s) => s.speed),
+      sport: 'cycling',
+      subSport: 'virtualActivity',
+    })
+  }
+  const risen = (v: Sample[]) => v.reduce((sum, s, i) => sum + (i ? Math.max(0, s.ele - v[i - 1]!.ele) : 0), 0)
+  laps.forEach((lap, i) => write(M.LAP, { ...summary(lap, risen(lap.samples)), messageIndex: i, event: 'lap', eventType: 'stop', lapTrigger: i < laps.length - 1 ? 'distance' : 'sessionEnd' }))
+  write(M.SESSION, { ...summary({ from: first, to: last, samples, timer }, climb), messageIndex: 0, firstLapIndex: 0, numLaps: laps.length, trigger: 'activityEnd' })
   write(M.ACTIVITY, {
     timestamp: end,
     // Local wall clock, in FIT's seconds since 1989-12-31

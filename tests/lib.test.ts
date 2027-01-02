@@ -1,7 +1,7 @@
 import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { makeCourse, pointAt, resample, valueAt } from '../app/lib/course'
-import { encodeRide, readFitTrack, type Sample } from '../app/lib/fit'
+import { encodeRide, lapsOf, readFitTrack, type Sample } from '../app/lib/fit'
 import { cadenceBetween, parseCyclingPower, parseIndoorBikeData } from '../app/lib/ftms'
 import { distance, offset, type LngLat } from '../app/lib/geo'
 import { nextSpeed } from '../app/lib/physics'
@@ -88,6 +88,18 @@ describe('FIT', () => {
     expect(rec.timestamp.getTime()).toBe(samples[119]!.t)
     expect(rec.enhancedAltitude).toBeCloseTo(61.9, 0)
     expect(messages.sessionMesgs[0]).toMatchObject({ sport: 'cycling', subSport: 'virtualActivity', totalDistance: 952, totalTimerTime: 118, totalElapsedTime: 179 })
+  })
+  it('has a lap for every five kilometres, and one for the rest', () => {
+    // 10 m/s for 12 km, with a pause of a minute on the way
+    const long: Sample[] = Array.from({ length: 1201 }, (_, i) => ({ ...samples[0]!, t: samples[0]!.t + i * 1000 + (i > 700 ? 60_000 : 0), dist: i * 10 + (i ? 3 : 0), ele: i / 10, power: i < 500 ? 100 : 200 }))
+    const { messages, errors } = new Decoder(Stream.fromByteArray(encodeRide(long, 120))).read() as any
+    expect(errors).toEqual([])
+    expect(messages.lapMesgs.map((l: any) => [l.messageIndex, l.totalDistance, l.lapTrigger])).toEqual([[0, 5000, 'distance'], [1, 5000, 'distance'], [2, 2003, 'sessionEnd']])
+    expect(messages.lapMesgs.map((l: any) => Math.round(l.totalTimerTime))).toEqual([500, 499, 200])
+    expect(messages.lapMesgs[1]).toMatchObject({ avgPower: 200, totalAscent: 50 })
+    expect(messages.sessionMesgs[0]).toMatchObject({ numLaps: 3, totalDistance: 12003, totalAscent: 120 })
+    // Ending just at a mark leaves no lap of nothing
+    expect(lapsOf(long.slice(0, 501).map((s, i) => ({ ...s, dist: i * 10 })))).toHaveLength(1)
   })
   it('gives its track back, zipped or not', () => {
     for (const b of [bytes, zipSync({ 'a.fit': bytes })]) {
