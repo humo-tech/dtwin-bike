@@ -1,5 +1,6 @@
 // Has the coach's lines written and spoken, and plays them one at a time
 import { Busy } from '#shared/coachLine'
+import { Angles } from './angles'
 import { rank, type Cue } from './coach'
 
 /** A line that took longer than this is about somewhere already behind */
@@ -9,6 +10,18 @@ const WAIT_MS = 8000
 const LONGEST_MS = 20_000
 /** A line missed because the service was busy is no news; so many in a row are */
 const MISSES = 3
+/** So many lines are kept, over several rides, so as not to be said again */
+const KEPT = 16
+const KEY = 'dtwin-bike:said'
+
+function said(): string[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]')
+    return Array.isArray(kept) ? kept.filter((t) => typeof t === 'string').slice(-KEPT) : []
+  } catch {
+    return []
+  }
+}
 
 export class Voice {
   onLine: (text: string) => void = () => {}
@@ -17,7 +30,8 @@ export class Voice {
   private busy = false
   private quietAt = -Infinity
   private waiting?: { cue: Cue; ride: object; at: number }
-  private recent: string[] = []
+  private recent = said()
+  private angles = new Angles()
   private missed = 0
   private stop = new AbortController()
 
@@ -40,11 +54,14 @@ export class Voice {
     this.busy = true
     const asked = performance.now()
     try {
-      const { text, audio } = await this.ask({ cue: w.cue, ride: w.ride, recent: this.recent }, this.stop.signal)
+      const { text, audio } = await this.ask({ cue: w.cue, angle: this.angles.next(w.cue.kind), ride: w.ride, recent: this.recent }, this.stop.signal)
       if (this.stop.signal.aborted) return
       this.missed = 0
       if (w.cue.kind !== 'finish' && performance.now() - asked > STALE_MS) return
-      this.recent = [...this.recent, text].slice(-4)
+      this.recent = [...this.recent, text].slice(-KEPT)
+      try {
+        localStorage.setItem(KEY, JSON.stringify(this.recent))
+      } catch {} // Full or forbidden: then only for this ride
       this.onLine(text)
       await this.play(audio)
     } catch (e) {

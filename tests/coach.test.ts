@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Coach, findClimbs, spoken, type Cue } from '../app/lib/coach'
 import { makeCourse, resample } from '../app/lib/course'
-import { kindOf } from '../app/lib/landmarks'
+import { kindOf, sideOf } from '../app/lib/landmarks'
 
 /** 5 km east: level, up 60 m from 2 to 3 km, level */
 const course = (() => {
@@ -65,10 +65,16 @@ describe('coach', () => {
   it('names the better of two places, and none twice', () => {
     const coach = new Coach(course, false)
     coach.landmarks = [
-      { name: '町', type: '地区', s: 500, weight: 1 },
-      { name: '城', type: '城', s: 600, weight: 5 },
+      { name: '町', type: '地区', s: 500, weight: 1, at: [139, 35], off: 50 },
+      { name: '城', type: '城', s: 600, weight: 5, at: [139, 35], off: 50 },
     ]
     expect(ride(coach).filter((c) => c.kind === 'place').map((c) => c.kind === 'place' && c.name)).toEqual(['城'])
+  })
+
+  it('tells left from right, riding east', () => {
+    expect(sideOf(course, 1000, [139.011, 35.001])).toBe('左')
+    expect(sideOf(course, 1000, [139.011, 34.999])).toBe('右')
+    expect(sideOf(course, 1000, [139.011, 35.00005])).toBeUndefined()
   })
 
   it('knows a shrine from a shop', () => {

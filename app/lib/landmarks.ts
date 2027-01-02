@@ -1,6 +1,7 @@
 // Names along the way, from the map's own tiles: sights, stations, shrines, lakes, peaks, districts
 import { pointAt, type Course } from './course'
 import { distance, type LngLat } from './geo'
+import { pathHeading } from './roadPath'
 import { N, tilesRound, vectorTile } from './tiles'
 
 export interface Landmark {
@@ -8,6 +9,11 @@ export interface Landmark {
   type: string
   /** Metres along the course where it's closest */
   s: number
+  at: LngLat
+  /** Metres from the course there */
+  off: number
+  /** Which hand it's on; not said when it's as good as on the road */
+  side?: '左' | '右'
   /** Which to mention, when there are several */
   weight: number
 }
@@ -31,6 +37,14 @@ const DISTRICTS = new Set(['town', 'village', 'suburb', 'quarter', 'neighbourhoo
 
 export const kindOf = (layer: string, p: Record<string, unknown>): Kind | undefined =>
   layer === 'poi' ? POI[String(p.class === 'place_of_worship' ? p.subclass : p.class)] : layer !== 'place' || DISTRICTS.has(String(p.class)) ? OTHER[layer] : undefined
+
+const BESIDE_M = 12
+/** Which hand `p` is on for whoever rides past it at `s` */
+export function sideOf(c: Course, s: number, p: LngLat): Landmark['side'] {
+  const [here, [e, n]] = [pointAt(c, s), pathHeading(c, s)]
+  const right = (p[0] - here[0]) * Math.cos((here[1] * Math.PI) / 180) * 111_195 * n - (p[1] - here[1]) * 111_195 * e
+  return Math.abs(right) < BESIDE_M ? undefined : right > 0 ? '右' : '左'
+}
 
 /** What's beside the course between two distances */
 export async function findLandmarks(c: Course, from: number, to: number): Promise<Landmark[]> {
@@ -56,7 +70,7 @@ export async function findLandmarks(c: Course, from: number, to: number): Promis
           if (d < near) [near, s] = [d, o.s]
         }
         if (near > kind[2] || found.has(String(label))) continue
-        found.set(String(label), { name: String(label), type: kind[0], s, weight: kind[1] })
+        found.set(String(label), { name: String(label), type: kind[0], s, at: [lng, lat], off: near, side: sideOf(c, s, [lng, lat]), weight: kind[1] })
       }
     }
   }

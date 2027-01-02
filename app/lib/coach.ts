@@ -20,7 +20,7 @@ export type Cue =
   | { kind: 'finish'; km: number; minutes: number; climbM: number; averageWatts: number }
   | { kind: 'power-down' | 'power-up'; watts: number; usualWatts: number }
   | { kind: 'heart-up'; bpm: number; before: number }
-  | { kind: 'place'; name: string; type: string }
+  | { kind: 'place'; name: string; type: string; side?: string }
 
 export interface Moment {
   /** Seconds ridden */
@@ -175,6 +175,6 @@ export class Coach {
     if (!best || best.s - m.s >= reach) return
     this.seen.add(best.name)
     this.placeAt = m.time
-    return { kind: 'place', name: best.name, type: best.type }
+    return { kind: 'place', name: best.name, type: best.type, side: best.side }
   }
 }
