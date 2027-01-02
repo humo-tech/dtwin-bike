@@ -75,6 +75,9 @@ void main() {
   vec3 color = texture2D(uPicture, vUv).rgb * texture2D(uOcclusion, vUv).r;
   // The curve takes some of the colour out: put in first what it will take
   color = max(vec3(0.0), mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, 1.16));
+  // A little darker towards the corners, as through a lens; the middle is left alone
+  vec2 off = vUv - 0.5;
+  color *= 1.0 - 0.38 * smoothstep(0.15, 1.0, dot(off, off) * 2.0);
   gl_FragColor = vec4(color, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
