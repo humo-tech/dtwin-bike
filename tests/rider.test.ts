@@ -36,8 +36,8 @@ describe('bonesAt', () => {
       const [now, later, down] = [bonesAt(up, 0.5, 1), bonesAt(up + 0.1, 0.5, 1), bonesAt(up + Math.PI, 0.5, 1)]
       expect(later.legs[i]!.pedal.y).toBeGreaterThan(now.legs[i]!.pedal.y)
       expect(now.blades[i]).toBeLessThan(0)
-      expect(now.arms[i]!.top.z).toBeGreaterThan(down.arms[i]!.top.z + 0.01)
-      expect(now.arms[i]!.joint.z).toBeGreaterThan(down.arms[i]!.joint.z + 0.01)
+      expect(now.arms[i]!.top.z).toBeGreaterThan(down.arms[i]!.top.z + 0.005)
+      expect(now.arms[i]!.joint.z).toBeGreaterThan(down.arms[i]!.joint.z + 0.005)
     }
   })
 })

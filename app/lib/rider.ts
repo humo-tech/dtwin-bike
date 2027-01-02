@@ -73,7 +73,7 @@ export function bonesAt(crank: number, effort: number, sway: number): Bones {
     return { side, pedal, tilt, push: Math.max(0, Math.sin(a + 0.2)) * (0.5 + 0.5 * effort), calf: Math.max(0, Math.sin(a - 0.6)) * (0.5 + 0.5 * effort), ...bend(hip, ankle, THIGH, SHANK, v(0, 0.3, -1)) }
   })
   // The arm pulls while the leg of its own side comes up: blade and shoulder go back, and the elbow with them
-  const blades = sides.map((side) => Math.sin(side > 0 ? right : crank) * Math.min(1, much))
+  const blades = sides.map((side) => 0.5 * Math.sin(side > 0 ? right : crank) * Math.min(1, much))
   const shrug = blades.map((b, i) => v(sides[i]! * 0.004 * b, -0.005 * b, -0.014 * b))
   const arms = sides.map((side, i): Arm => ({
     side,
