@@ -122,6 +122,7 @@ let ready = false
 let replay: Replay | undefined
 /** Seconds into the ride that's played over */
 let played = 0
+let jump: ((time: number) => void) | undefined
 
 const course = computed<Course | undefined>(() => route.value?.course)
 const isLoop = computed(() => !!course.value && distance(course.value.points[0]!, course.value.points.at(-1)!) < 60)
@@ -329,7 +330,17 @@ function start(c: Course, stage: Stage, calm: boolean) {
   let fov = FOV
   let builtAt = -Infinity
   let builtS = -Infinity
-  const soughtAt = last
+  let soughtAt = last
+  /** To another place at once: nothing glides there from where it was */
+  jump = (time) => {
+    played = time
+    s = replay!.at(time).s
+    soughtAt = performance.now()
+    ground = undefined
+    lean = left = 0
+    steady = heading = pathHeading(c, s)
+    builtAt = builtS = -Infinity
+  }
 
   const terrainAt = (p: [number, number]) => stage.ground.heightAt(p)
 
@@ -512,10 +523,19 @@ function start(c: Course, stage: Stage, calm: boolean) {
   frame = requestAnimationFrame(step)
 }
 
+/** Plays on from a place on the profile */
+function seek(s: number) {
+  if (!replay || !jump) return
+  // At the very end there would be nothing left to see
+  jump(Math.min(replay.timeAt(s, played), Math.max(0, replay.duration - 3)))
+  running.value = true
+  void keepAwake()
+}
+
 function toggle() {
   error.value = ''
   if (replay) {
-    if (!running.value && played >= replay.duration) played = 0
+    if (!running.value && played >= replay.duration) jump?.(0)
     running.value = !running.value
     if (running.value) void keepAwake()
     return
@@ -724,7 +744,7 @@ onBeforeUnmount(() => {
 
       <p v-if="line" class="panel line" aria-live="polite">{{ line }}</p>
 
-      <div class="panel bottom"><ElevationProfile :course="course" :at="hud.s" :trace="drawn" /></div>
+      <div class="panel bottom"><ElevationProfile :course="course" :at="hud.s" :trace="drawn" :action="replayed && 'クリックでここから再生'" @pick="seek" /></div>
 
       <div v-if="done" class="panel center">
         <h2>おつかれさまでした</h2>

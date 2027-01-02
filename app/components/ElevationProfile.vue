@@ -2,8 +2,8 @@
 // Height along the route, filled by slope; hover for the numbers. Over it, on the ride, something that was measured
 import { GRADE_BANDS, gradeRuns, valueAt, type Course } from '~/lib/course'
 
-const props = defineProps<{ course: Course; at?: number; legend?: boolean; trace?: { label: string; color: string; points: [number, number][]; text: string } }>()
-const emit = defineEmits<{ hover: [metres: number | undefined] }>()
+const props = defineProps<{ course: Course; at?: number; legend?: boolean; /** What a click does, if anything */ action?: string; trace?: { label: string; color: string; points: [number, number][]; text: string } }>()
+const emit = defineEmits<{ hover: [metres: number | undefined]; pick: [metres: number] }>()
 
 const W = 1000
 const H = 100
@@ -46,6 +46,11 @@ function move(ev: PointerEvent) {
   hover.value = Math.max(0, Math.min(1, (ev.clientX - box.left) / box.width)) * props.course.length
   emit('hover', hover.value)
 }
+function pick(ev: MouseEvent) {
+  if (!props.action) return
+  const box = (ev.currentTarget as Element).getBoundingClientRect()
+  emit('pick', Math.max(0, Math.min(1, (ev.clientX - box.left) / box.width)) * props.course.length)
+}
 function leave() {
   hover.value = undefined
   emit('hover', undefined)
@@ -53,13 +58,13 @@ function leave() {
 const tip = computed(() => {
   if (hover.value === undefined) return
   const c = props.course
-  return `${(hover.value / 1000).toFixed(1)} km ・ ${valueAt(c, c.ele, hover.value).toFixed(0)} m ・ ${valueAt(c, c.grade, hover.value).toFixed(1)}%`
+  return `${(hover.value / 1000).toFixed(1)} km ・ ${valueAt(c, c.ele, hover.value).toFixed(0)} m ・ ${valueAt(c, c.grade, hover.value).toFixed(1)}%${props.action ? ` ・ ${props.action}` : ''}`
 })
 </script>
 
 <template>
   <figure class="profile">
-    <div class="plot" @pointermove="move" @pointerleave="leave">
+    <div class="plot" :class="{ pick: action }" @click="pick" @pointermove="move" @pointerleave="leave">
       <svg :viewBox="`0 0 ${W} ${H}`" preserveAspectRatio="none" role="img" :aria-label="`標高プロフィール ${range.lo.toFixed(0)}〜${range.hi.toFixed(0)} m`">
         <path v-for="(r, i) in shape.runs" :key="i" :d="r.d" :fill="r.color" fill-opacity="0.75" />
         <path :d="shape.line" fill="none" stroke="#fff" stroke-width="1.5" vector-effect="non-scaling-stroke" />
@@ -87,6 +92,7 @@ const tip = computed(() => {
 <style scoped>
 .profile { margin: 0; }
 .plot { position: relative; height: var(--profile-h, 90px); touch-action: none; }
+.pick { cursor: pointer; }
 svg { width: 100%; height: 100%; display: block; border-radius: 8px; }
 .now, .cross { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
 .cross { width: 1px; opacity: 0.6; }
