@@ -6,6 +6,8 @@ import { distance, type LngLat } from './geo'
 const START_M = 60
 /** Further off than this it's another road */
 const NEAR_M = 25
+/** A watch's track on the road it followed */
+const ALONG_M = 40
 const PAUSE_S = 5
 /** Samples to either side over which the clock, and the place, are evened out */
 const EVEN = 10
@@ -37,13 +39,28 @@ const evened = (v: number[], reach: number) => {
   })
 }
 
+/** Where on the course a ride begins that needn't have begun where it does: near there, and going the same way */
+function startOn(c: Course, samples: Sample[]): number {
+  const AWAY = 200
+  const first = samples[0]!
+  const then = samples.find((s) => s.dist - first.dist >= AWAY) ?? samples.at(-1)!
+  let [best, least] = [0, Infinity]
+  for (let s = 0; s <= c.length; s += 10) {
+    const far = distance(pointAt(c, s), [first.lng, first.lat]) + distance(pointAt(c, s + then.dist - first.dist), [then.lng, then.lat])
+    if (far < least - 1) [best, least] = [s, far]
+  }
+  return best
+}
+
 /**
- * How far along the course each sample is, for a course made out of the ride itself. The metres ridden say how far
- * it is from one to the next; they drift from the course's, so now and again the place puts them right.
+ * How far along the course each sample is. The metres ridden say how far it is from one to the next; they drift
+ * from the course's, so now and again the place puts them right. A course made out of the ride itself is as long
+ * as the ride; one that was `planned` may go on beyond it.
  */
-export function placed(c: Course, samples: Sample[]): number[] {
-  const scale = c.length / Math.max(1, samples.at(-1)!.dist - samples[0]!.dist)
-  const ridden = samples.map((s) => (s.dist - samples[0]!.dist) * scale)
+export function placed(c: Course, samples: Sample[], planned = false): number[] {
+  const scale = planned ? 1 : c.length / Math.max(1, samples.at(-1)!.dist - samples[0]!.dist)
+  const from = planned ? startOn(c, samples) : 0
+  const ridden = samples.map((s) => from + (s.dist - samples[0]!.dist) * scale)
   let ahead = 0
   const offs = samples.map((s, i) => {
     const guess = ridden[i]! + ahead
@@ -59,6 +76,15 @@ export function placed(c: Course, samples: Sample[]): number[] {
   })
   let most = 0
   return evened(offs, SETTLE).map((off, i) => (most = Math.max(most, Math.min(c.length, ridden[i]! + off))))
+}
+
+/** Whether the ride went along this course, though it may not have been ridden on it, or not to the end */
+export function suits(c: Course, samples: Sample[]): boolean {
+  if (fits(c, samples)) return true
+  const looked = samples.filter((_, i) => i % 5 === 0)
+  const at = placed(c, looked, true)
+  const near = looked.filter((s, i) => distance(pointAt(c, at[i]!), [s.lng, s.lat]) < ALONG_M).length
+  return near > looked.length * 0.9 && at.at(-1)! - at[0]! > (looked.at(-1)!.dist - looked[0]!.dist) * 0.9
 }
 
 export interface Now {
@@ -78,9 +104,13 @@ export class Replay {
   private t: number[]
   /** Metres from the start of the first lap */
   private u: number[]
+  private loop: boolean
   readonly hasPower: boolean
 
-  constructor(private course: Course, readonly samples: Sample[], private loop = isLoop(course), own = fits(course, samples, loop)) {
+  /** `ridden` when the course was made out of the ride itself */
+  constructor(private course: Course, readonly samples: Sample[], ridden = false) {
+    this.loop = !ridden && isLoop(course) && fits(course, samples)
+    const own = !ridden && fits(course, samples)
     const gaps = samples.map((b, i) => {
       if (!i) return 0
       const a = samples[i - 1]!
@@ -92,9 +122,8 @@ export class Replay {
     const clock = gaps.map((g) => (sum += g))
     // Files keep whole seconds: now and then one is left out, and the rider would seem to falter
     this.t = gaps.filter((g) => g > 2.5).length < samples.length / 20 ? evened(clock, EVEN) : clock
-    this.u = own ? samples.map((s) => s.dist) : placed(course, samples)
+    this.u = own ? samples.map((s) => s.dist) : placed(course, samples, !ridden)
     this.hasPower = samples.some((s) => s.power > 0)
-    if (!own) this.loop = false
   }
 
   get duration() {
@@ -104,6 +133,11 @@ export class Replay {
   /** Every sample with its place on the course */
   places(): [s: number, sample: Sample][] {
     return this.samples.map((sample, i) => [this.along(this.u[i]!).s, sample])
+  }
+
+  /** Metres of the course that were still to come when the ride ended */
+  get left() {
+    return this.loop ? 0 : this.course.length - this.u.at(-1)!
   }
 
   private along(u: number): { s: number; lap: number } {

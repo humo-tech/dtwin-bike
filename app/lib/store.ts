@@ -18,8 +18,10 @@ export interface SavedRide {
   startedAt: number
   climb: number
   samples: Sample[]
-  /** For a ride brought in, where no saved route is the one it was ridden on */
+  /** Made out of the ride's own track, once it was needed to play it over */
   course?: Course
+  /** Played over on the route, though there is `course` too */
+  planned?: boolean
 }
 
 const promised = <T>(r: IDBRequest<T>) =>

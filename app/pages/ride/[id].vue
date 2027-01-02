@@ -15,6 +15,7 @@ import { isAhead } from '~/lib/placeSign'
 import { blend, DAY, DUSK, lightNow, MORNING, NIGHT, OUTSIDE, setLight } from '~/lib/light'
 import { nextSpeed, windGrade } from '~/lib/physics'
 import { Replay } from '~/lib/replay'
+import { toPlay, withTrack } from '~/lib/rideCourse'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 import { buildStage, type Stage } from '~/lib/stage'
@@ -51,6 +52,12 @@ const el = ref<HTMLDivElement>()
 const route = shallowRef<Pick<SavedRoute, 'id' | 'name' | 'course'>>()
 /** The ride being played over, if it's that */
 const replayed = shallowRef<SavedRide>()
+/** The saved routes it went along, and which of them it's on: '' for the track alone */
+const plans = shallowRef<SavedRoute[]>([])
+const plan = ref('')
+const choosing = ref(false)
+/** Metres of the plan that were never ridden */
+const unridden = ref(0)
 /** It was recorded without a power meter */
 const powerless = ref(false)
 /** Somewhere new, whose road isn't there yet */
@@ -523,6 +530,21 @@ function start(c: Course, stage: Stage, calm: boolean) {
   frame = requestAnimationFrame(step)
 }
 
+/** On another course: everything is built for the one there is, so the page starts anew */
+async function choose(id: string) {
+  const ride = replayed.value!
+  running.value = false
+  choosing.value = true
+  error.value = ''
+  try {
+    await rides.put(id ? { ...ride, routeId: id, planned: true } : { ...(await withTrack(ride, true)), planned: false })
+    location.reload()
+  } catch (e) {
+    choosing.value = false
+    error.value = `コースを変えられません: ${(e as Error).message}`
+  }
+}
+
 /** Plays on from a place on the profile */
 function seek(s: number) {
   if (!replay || !jump) return
@@ -568,10 +590,11 @@ onMounted(async () => {
   } catch {
     // Defaults will do
   }
-  const ridden = asked.replay ? await rides.get(asked.id) : undefined
-  const saved = ridden?.course ? undefined : await routes.get(ridden?.routeId ?? asked.id)
-  const found = ridden?.course ? { id: ridden.id, name: ridden.name, course: ridden.course } : saved
-  if (!found || (asked.replay && !ridden)) return void (missing.value = true)
+  const over = asked.replay ? await toPlay(asked.id) : undefined
+  const ridden = over?.ride
+  const saved = asked.replay ? over?.plan : await routes.get(asked.id)
+  const found = saved ?? (over && { id: over.ride.id, name: over.ride.name, course: over.course })
+  if (!found) return void (missing.value = true)
   if (saved && !saved.course.tunnels) {
     // Saved before tunnels and bridges were looked up: its slopes go over the hills
     try {
@@ -584,7 +607,10 @@ onMounted(async () => {
   const c = found.course
   trace = new Trace(c.length)
   if (ridden) {
-    replay = new Replay(c, ridden.samples, distance(c.points[0]!, c.points.at(-1)!) < 60, !ridden.course)
+    replay = new Replay(c, ridden.samples, !over!.plan)
+    plans.value = over!.plans
+    plan.value = over!.plan?.id ?? ''
+    unridden.value = replay.left
     replayed.value = ridden
     powerless.value = !replay.hasPower
     hud.s = replay.at(0).s
@@ -671,6 +697,15 @@ onBeforeUnmount(() => {
             <button v-if="hud.odo && !replayed" @click="finish">終了</button>
           </div>
           <p v-if="replayed" class="muted">{{ loading ? '景色を準備しています…' : `走行記録の再現: ${replayed.name}（${new Date(replayed.startedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' })}）` }}</p>
+          <template v-if="replayed">
+            <label v-if="plans.length" class="plan">コース <select :value="plan" :disabled="choosing" @change="choose(($event.target as HTMLSelectElement).value)">
+              <option v-for="p in plans" :key="p.id" :value="p.id">予定: {{ p.name }}（{{ (p.course.length / 1000).toFixed(1) }} km）</option>
+              <option value="">走った分だけ</option>
+            </select></label>
+            <p v-else class="muted">予定していたコースをルートに保存すると、ここで選べます</p>
+            <p v-if="choosing" class="muted" role="status">コースを準備しています…</p>
+            <p v-else-if="plan && unridden > 100" class="muted">予定の {{ (course.length / 1000).toFixed(1) }} km のうち、残り {{ (unridden / 1000).toFixed(1) }} km で終了</p>
+          </template>
           <p v-else-if="!trainerName && meterName" class="muted">パワーメーターで走行（負荷は変わりません）</p>
           <p v-else-if="!trainerName" class="muted">デモ走行 {{ demoPower }} W（↑ / ↓ で変更）</p>
           <p v-else-if="!controllable" class="muted">パワーの読み取りのみ（負荷は変えられません）</p>
@@ -789,6 +824,8 @@ p { margin: 0; }
 .stats .wind { min-width: 84px; }
 .wind i { display: inline-block; font-style: normal; color: var(--accent); margin-right: 4px; transition: rotate 0.3s; }
 .rose { display: grid; grid-template: repeat(3, auto) / repeat(3, 1fr); gap: 4px; }
+.plan { display: flex; gap: 8px; align-items: center; white-space: nowrap; font-size: 13px; }
+.plan select { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: #171b36; }
 .controls .rose button { margin: 0; padding: 4px 0; font-size: 12px; }
 .breeze { margin-top: 8px; }
 details label { display: block; margin-top: 8px; }

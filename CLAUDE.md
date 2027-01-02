@@ -36,7 +36,7 @@ Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which
 
 ### Replays
 
-`/ride/<id>?replay` plays a recorded ride over (`replay.ts`, pure, testable): the same page and stage, but `s`, speed and the rest come from the samples, and there is no trainer, wind, coach or recording. The planner finds the course before it goes there: a saved route the ride fits (`fits()`), or else one built from the ride's own track and kept with it (`SavedRide.course`), on which `placed()` lays the samples. `Replay` evens out the clock, because FIT keeps whole seconds.
+`/ride/<id>?replay` plays a recorded ride over (`replay.ts`, pure, testable): the same page and stage, but `s`, speed and the rest come from the samples, and there is no trainer, wind, coach or recording. `rideCourse.ts` finds the course: a saved route the ride went along (`suits()`), which may go on beyond where the ride ended, or one built from the ride's own track and kept with it (`SavedRide.course`); the rider can choose. Where the metres ridden aren't the course's own (`fits()`), `placed()` lays the samples on it. `Replay` evens out the clock, because FIT keeps whole seconds.
 
 ### Ride rendering
 

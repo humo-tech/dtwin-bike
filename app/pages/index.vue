@@ -9,7 +9,7 @@ import { findLoop } from '~/lib/loop'
 import { courseBounds, createMap, maplibregl, showCourse, showSearch } from '~/lib/map'
 import { laidOnRoads } from '~/lib/matching'
 import { isOutline, missed, MOST, readPoints, thinned, withoutSpurs } from '~/lib/outline'
-import { fits, lineOf } from '~/lib/replay'
+import { plansFor, withTrack } from '~/lib/rideCourse'
 import { findPlaces, type Place } from '~/lib/places'
 import { findRoad, findRoute } from '~/lib/routing'
 import { shelf, UNDO_MS } from '~/lib/shelf'
@@ -280,22 +280,16 @@ function importFile(ev: Event) {
   })
 }
 
-/** Plays a ride over, on the route it was ridden on; where none is saved, on one made out of its own track */
+/** Plays a ride over, on the route it went along; where none is saved, on one made out of its own track */
 async function replay(r: SavedRide, own = true, signal?: AbortSignal) {
-  if (!r.course) {
-    const all = [...savedRoutes.value].sort((a, b) => Number(b.id === r.routeId) - Number(a.id === r.routeId))
-    const on = all.find((o) => !goneRoutes.has(o.id) && fits(o.course, r.samples))
-    if (on) r = { ...r, routeId: on.id }
-    else {
-      busy.value = '走った道を調べています…'
-      const line = lineOf(r.samples)
-      // What the app wrote lies on the roads already
-      const roads = own ? undefined : await laidOnRoads(line, signal)
-      r = { ...r, course: await buildCourse(roads?.line ?? line, signal) }
-    }
-    signal?.throwIfAborted()
-    await rides.put(r)
+  const on = plansFor(r, savedRoutes.value.filter((o) => !goneRoutes.has(o.id)))[0]
+  if (on && (!r.course || r.planned === undefined)) r = { ...r, routeId: on.id, planned: true }
+  else if (!r.course) {
+    busy.value = '走った道を調べています…'
+    r = await withTrack(r, own, signal)
   }
+  signal?.throwIfAborted()
+  await rides.put(r)
   await navigateTo(`/ride/${r.id}?replay`)
 }
 
@@ -310,7 +304,9 @@ function importRide(ev: Event) {
     const startedAt = samples[0]!.t
     // Files keep whole seconds
     const known = savedRides.value.find((r) => !goneRides.has(r.id) && r.samples.length === samples.length && Math.abs(r.samples[0]!.t - startedAt) < 2000)
-    await replay(known ?? { id: crypto.randomUUID(), routeId: '', name: file.name.replace(/\.\w+$/, '').normalize('NFC'), startedAt, climb, samples }, own, signal)
+    const ride = known ?? { id: crypto.randomUUID(), routeId: '', name: file.name.replace(/\.\w+$/, '').normalize('NFC'), startedAt, climb, samples }
+    if (!own) busy.value = '走った道を調べています…'
+    await replay(own ? ride : await withTrack(ride, false, signal), own, signal)
   })
 }
 

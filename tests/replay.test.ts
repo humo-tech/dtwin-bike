@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { makeCourse, pointAt, resample, type Course } from '../app/lib/course'
 import { encodeRide, readFitRide, type Sample } from '../app/lib/fit'
 import { distance, offset, type LngLat } from '../app/lib/geo'
-import { Replay, fits, lineOf, placed } from '../app/lib/replay'
+import { Replay, fits, lineOf, placed, suits } from '../app/lib/replay'
 
 const A: LngLat = [139.1, 35.23]
 const over = (line: LngLat[]) => { const r = resample(line); return makeCourse(r, r.points.map((_, i) => i * 0.1)) }
@@ -49,6 +49,21 @@ describe('Replay', () => {
     expect(fits(square, ride(square, 600))).toBe(true)
     expect(fits(straight, ride(square, 600))).toBe(false)
     expect(fits(over([...square.points].reverse()), ride(square, 600))).toBe(false)
+  })
+  it('goes along a plan that was given up half way, whoever recorded it', () => {
+    const half = ride(straight, 180)
+    expect(new Replay(straight, half).left).toBeCloseTo(3000 - 179 * 8 * 1.016, 0)
+    // A watch started 300 m on, its metres a little long and its places rough
+    const watch = ride(straight, 250).slice(37).map((s, i) => {
+      const [lng, lat] = offset([s.lng, s.lat], Math.sin(i) * 6, 8)
+      return { ...s, lng, lat, dist: (s.dist - 300) * 1.01 }
+    })
+    expect(suits(straight, watch)).toBe(true)
+    const r = new Replay(straight, watch)
+    expect(Math.abs(r.at(0).s - 300)).toBeLessThan(20)
+    expect(Math.abs(r.left - (3000 - 249 * 8 * 1.016))).toBeLessThan(20)
+    expect(suits(over([offset(A, 3000, 0), A]), watch)).toBe(false)
+    expect(suits(square, watch)).toBe(false)
   })
   it('puts a ride whose metres are off, and its places rough, on its own course', () => {
     const samples = ride(straight, 300).map((s, i) => {
