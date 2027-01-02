@@ -291,10 +291,23 @@ function exportFit() {
   download(`${r.name}.fit`, encodeRide(r.samples, r.climb) as Uint8Array<ArrayBuffer>, 'application/octet-stream')
 }
 
+/** Phones may not have it at all */
+const canFill = document.fullscreenEnabled
+const filled = ref(!!document.fullscreenElement)
+const onFill = () => (filled.value = !!document.fullscreenElement)
+async function fill() {
+  try {
+    await (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())
+  } catch (e) {
+    error.value = `全画面にできません: ${(e as Error).message}`
+  }
+}
+
 const onKey = (ev: KeyboardEvent) => {
   if (ev.target instanceof HTMLInputElement) return
   if (ev.key === 'ArrowUp') demoPower.value = Math.min(1000, demoPower.value + 10)
   else if (ev.key === 'ArrowDown') demoPower.value = Math.max(0, demoPower.value - 10)
+  else if (ev.key === 'f' && canFill && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !ev.repeat) void fill()
   else if (ev.key === 'c') {
     const names = Object.keys(CAMERAS) as CameraName[]
     camera.value = names[(names.indexOf(camera.value) + 1) % names.length]!
@@ -635,6 +648,7 @@ onMounted(async () => {
   if (hasServer && !ridden) serverSpeaks.value = await $fetch('/api/voice/status').then((r) => r.configured, () => false)
   window.addEventListener('keydown', onKey)
   document.addEventListener('visibilitychange', onVisible)
+  document.addEventListener('fullscreenchange', onFill)
 })
 const onVisible = () => {
   if (running.value) void keepAwake()
@@ -647,6 +661,7 @@ onBeforeUnmount(() => {
   voice?.close()
   window.removeEventListener('keydown', onKey)
   document.removeEventListener('visibilitychange', onVisible)
+  document.removeEventListener('fullscreenchange', onFill)
   void persist()
   trainer?.setGrade(0)
   const t = trainer
@@ -688,6 +703,10 @@ onBeforeUnmount(() => {
         <div><b>{{ (hud.odo / 1000).toFixed(2) }}</b><small>km</small></div>
         <div><b>{{ clock }}</b><small>{{ isLoop ? `${hud.lap} 周目` : `残り ${((course.length - hud.s) / 1000).toFixed(1)} km` }}</small></div>
       </div>
+
+      <button v-if="canFill" class="panel fill-screen" :aria-pressed="filled" :aria-label="filled ? '全画面をやめる' : '全画面で表示'" :title="`${filled ? '全画面をやめる' : '全画面で表示'}（f）`" @click="fill">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path :d="filled ? 'M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4' : 'M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4'" /></svg>
+      </button>
 
       <div class="controls">
         <div class="panel">
@@ -824,6 +843,9 @@ p { margin: 0; }
 .stats .wind { min-width: 84px; }
 .wind i { display: inline-block; font-style: normal; color: var(--accent); margin-right: 4px; transition: rotate 0.3s; }
 .rose { display: grid; grid-template: repeat(3, auto) / repeat(3, 1fr); gap: 4px; }
+.fill-screen { position: absolute; top: 14px; right: 14px; padding: 10px; }
+.fill-screen:hover:not(:disabled) { background: #2a3060; }
+.fill-screen svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .plan { display: flex; gap: 8px; align-items: center; white-space: nowrap; font-size: 13px; }
 .plan select { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: #171b36; }
 .controls .rose button { margin: 0; padding: 4px 0; font-size: 12px; }
