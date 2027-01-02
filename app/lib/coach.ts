@@ -79,6 +79,8 @@ const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length
 
 export class Coach {
   landmarks: Landmark[] = []
+  /** The place last spoken of */
+  spot?: Landmark
   private climbs: Climb[]
   private ahead = new Set<Climb>()
   private topped = new Set<Climb>()
@@ -107,7 +109,9 @@ export class Coach {
     }
     this.s = m.s
     const cues = [this.climb(m), this.distance(m), this.effort(m), this.heart(m), this.place(m)].filter((c) => c !== undefined)
-    return cues.sort((a, b) => rank(b) - rank(a))[0]
+    const cue = cues.sort((a, b) => rank(b) - rank(a))[0]
+    if (cue?.kind === 'place') this.spot = this.landmarks.find((l) => l.name === cue.name)
+    return cue
   }
 
   private climb(m: Moment): Cue | undefined {
@@ -168,7 +172,8 @@ export class Coach {
 
   private place(m: Moment): Cue | undefined {
     if (m.time - this.placeAt < 90) return
-    const reach = Math.max(60, m.speed * 10)
+    // Far enough ahead that its sign is still to be seen when the words come
+    const reach = Math.max(120, m.speed * 16)
     // A little further on there may be something better to wait for
     const near = this.landmarks.filter((l) => !this.seen.has(l.name) && l.s >= m.s && l.s - m.s < reach + 150)
     const best = near.sort((a, b) => b.weight - a.weight || a.s - b.s)[0]

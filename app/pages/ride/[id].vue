@@ -9,7 +9,8 @@ import { HeartRateMonitor, PowerMeter, Trainer, hasWebBluetooth, type TrainerDat
 import { direction, distance, offset } from '~/lib/geo'
 import { download } from '~/lib/gpx'
 import { keepKeys, loadKeys } from '~/lib/keys'
-import { findLandmarks } from '~/lib/landmarks'
+import { findLandmarks, type Landmark } from '~/lib/landmarks'
+import { isAhead } from '~/lib/placeSign'
 import { blend, DAY, DUSK, lightNow, MORNING, NIGHT, OUTSIDE, setLight } from '~/lib/light'
 import { nextSpeed, windGrade } from '~/lib/physics'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
@@ -62,6 +63,8 @@ const keys = shallowRef<Keys>()
 const keyForm = reactive({ gemini: '', tts: '', remember: false })
 const canSpeak = computed(() => serverSpeaks.value || !!keys.value)
 const line = ref('')
+/** The place the coach speaks of */
+const spot = shallowRef<Landmark>()
 /** What a tunnel's end flashes with */
 const outside = ref(OUTSIDE[0])
 const demoPower = ref(180)
@@ -241,6 +244,7 @@ function listen(c: Course, s: number) {
     findLandmarks(c, s, namedTo).then((l) => (mine.landmarks = l), (e) => console.warn('Could not look up places', e))
   }
   const cue = coach.tick({ time: hud.time, s, odo: hud.odo, speed: hud.speed / 3.6, power: hud.power, grade: hud.grade, hr: hud.hr })
+  if (cue?.kind === 'place') spot.value = coach.spot
   if (cue) speak(cue)
   else void voice?.next()
 }
@@ -386,6 +390,7 @@ function start(c: Course, stage: Stage, calm: boolean) {
     stage.road.update(s)
     stage.milestones.update(hud.odo, s, stage.road, now / 1000)
     stage.signs.update(s, stage.road, stage.city)
+    stage.place.update(spot.value && isAhead(spot.value, s) ? spot.value : undefined, stage.road)
     left += (stage.road.keepLeft(s) - left) * soft(1.5)
     const onRoad = (d: number) => {
       const [e, n] = pathHeading(c, d)
@@ -468,6 +473,8 @@ function start(c: Course, stage: Stage, calm: boolean) {
     stage.render({ visible: camera.value !== 'rider', at, altitude: ground, heading: to, grade: (slopeAt(stage.road.heightAt, s, c.length, 4) ?? grade / 100) * 100, camera: near(from, eye), target: near(target, sight), inside, lean, fov, roll, crank, wheel, effort: hud.power / 320, sway: hud.speed / 45 })
 
     if (now - hudAt > 200) {
+      // On the small map it stays a little longer, and while it's being spoken of
+      if (spot.value && !isAhead(spot.value, s - 60) && (!line.value || Math.abs(s - spot.value.s) > 400)) spot.value = undefined
       hudAt = now
       Object.assign(hud, { power: Math.round(power), cadence: cadence === undefined ? undefined : Math.round(cadence), hr: heart && now - heart.at < 5000 ? heart.bpm : undefined, speed: v * 3.6, grade, s, wind: Math.hypot(...wind), windTurn: (Math.atan2(air.cross, -air.head) * 180) / Math.PI })
     }
@@ -666,7 +673,7 @@ onBeforeUnmount(() => {
         </section>
       </div>
 
-      <MiniMap class="corner" :course="course" :at="hud.s" />
+      <MiniMap class="corner" :course="course" :at="hud.s" :place="spot" />
 
       <p v-if="line" class="panel line" aria-live="polite">{{ line }}</p>
 

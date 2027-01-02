@@ -69,6 +69,7 @@ describe('coach', () => {
       { name: '城', type: '城', s: 600, weight: 5, at: [139, 35], off: 50 },
     ]
     expect(ride(coach).filter((c) => c.kind === 'place').map((c) => c.kind === 'place' && c.name)).toEqual(['城'])
+    expect(coach.spot?.s).toBe(600)
   })
 
   it('tells left from right, riding east', () => {
@@ -79,6 +80,8 @@ describe('coach', () => {
 
   it('knows a shrine from a shop', () => {
     expect(kindOf('poi', { class: 'place_of_worship', subclass: 'shinto' })?.[0]).toBe('神社')
+    expect(kindOf('poi', { class: 'castle', subclass: 'castle' })?.[0]).toBe('城')
+    expect(kindOf('poi', { class: 'castle', subclass: 'ruins' })?.[0]).toBe('史跡')
     expect(kindOf('poi', { class: 'shop' })).toBeUndefined()
     expect(kindOf('place', { class: 'city' })).toBeUndefined()
   })

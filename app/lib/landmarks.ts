@@ -22,6 +22,7 @@ type Kind = [type: string, weight: number, withinM: number]
 const POI: Record<string, Kind> = {
   attraction: ['名所', 5, 120],
   castle: ['城', 5, 250],
+  ruins: ['史跡', 4, 120],
   monument: ['記念碑', 4, 80],
   museum: ['博物館', 4, 100],
   stadium: ['競技場', 4, 200],
@@ -36,7 +37,7 @@ const OTHER: Record<string, Kind> = { mountain_peak: ['山', 4, 700], water_name
 const DISTRICTS = new Set(['town', 'village', 'suburb', 'quarter', 'neighbourhood'])
 
 export const kindOf = (layer: string, p: Record<string, unknown>): Kind | undefined =>
-  layer === 'poi' ? POI[String(p.class === 'place_of_worship' ? p.subclass : p.class)] : layer !== 'place' || DISTRICTS.has(String(p.class)) ? OTHER[layer] : undefined
+  layer === 'poi' ? POI[classOf(p)] : layer !== 'place' || DISTRICTS.has(String(p.class)) ? OTHER[layer] : undefined
 
 const BESIDE_M = 12
 /** Which hand `p` is on for whoever rides past it at `s` */
@@ -45,6 +46,9 @@ export function sideOf(c: Course, s: number, p: LngLat): Landmark['side'] {
   const right = (p[0] - here[0]) * Math.cos((here[1] * Math.PI) / 180) * 111_195 * n - (p[1] - here[1]) * 111_195 * e
   return Math.abs(right) < BESIDE_M ? undefined : right > 0 ? '右' : '左'
 }
+
+/** The tiles' classes, but for two that hold unlike things: a shrine and a temple, a castle and the site of some house */
+const classOf = (p: Record<string, unknown>) => String(p.class === 'place_of_worship' || (p.class === 'castle' && p.subclass !== 'castle') ? p.subclass : p.class)
 
 /** What's beside the course between two distances */
 export async function findLandmarks(c: Course, from: number, to: number): Promise<Landmark[]> {

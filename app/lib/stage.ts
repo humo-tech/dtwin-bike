@@ -11,6 +11,7 @@ import { clearAir, fog } from './haze'
 import { Ground } from './ground'
 import { Labels } from './labels'
 import { Milestones } from './milestones'
+import { PlaceSign } from './placeSign'
 import { Post } from './post'
 import { regionAt } from './region'
 import { Road } from './road'
@@ -87,6 +88,7 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
   const scenery = new Scenery(foliage)
   const milestones = new Milestones(course, loop, calm)
   const signs = new CornerSigns(course, loop, region)
+  const place = new PlaceSign(course, calm)
   const water = new Water()
   const streaks = new WindStreaks()
   const scene = new Scene()
@@ -113,7 +115,7 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
     sky.intensity = between(l, [1.2, 0.9, 0.8])
     scene.environmentIntensity = between(l, [0.9, 0.55, 1])
   })
-  scene.add(ground.group, background.mesh, labels.group, cyclist.root, scenery.group, city.group, road.group, milestones.group, signs.group, water.group, streaks.group, sun, sun.target, sky)
+  scene.add(ground.group, background.mesh, labels.group, cyclist.root, scenery.group, city.group, road.group, milestones.group, signs.group, place.group, water.group, streaks.group, sun, sun.target, sky)
 
   const fit = () => {
     const { clientWidth: w, clientHeight: h } = container
@@ -134,6 +136,7 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
     road,
     milestones,
     signs,
+    place,
     water,
     streaks,
     render(s: RiderState) {
@@ -149,6 +152,8 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
       road.follow(s.at, s.altitude, s.camera, s.inside)
       milestones.follow(s.at, s.altitude)
       signs.follow(s.at, s.altitude)
+      place.follow(s.at, s.altitude, s.camera, now)
+      if (s.inside) place.group.visible = false
       city.follow(s.at, s.altitude, s.camera, now)
       water.follow(s.at, s.altitude, s.camera, now)
       // These live round the rider, and hide themselves when it's calm
@@ -177,6 +182,7 @@ export function buildStage(container: HTMLElement, course: Course, loop: boolean
       foliage.dispose()
       milestones.dispose()
       signs.dispose()
+      place.dispose()
       water.dispose()
       streaks.dispose()
       shadows.dispose()
