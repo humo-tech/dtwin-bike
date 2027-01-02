@@ -34,6 +34,10 @@ Nuxt 4 with `ssr: false`. Everything runs in the browser except `server/`, which
 - The DEM is the ground surface, so bridges and tunnels are interpolated in a straight line between their ends. BRouter does not return bridge or tunnel tags; `findStructures` in `streets.ts` matches the course against `brunnel` in the vector tiles instead.
 - Saved routes without `tunnels` predate that step; the ride page rebuilds and re-saves them.
 
+### Replays
+
+`/ride/<id>?replay` plays a recorded ride over (`replay.ts`, pure, testable): the same page and stage, but `s`, speed and the rest come from the samples, and there is no trainer, wind, coach or recording. The planner finds the course before it goes there: a saved route the ride fits (`fits()`), or else one built from the ride's own track and kept with it (`SavedRide.course`), on which `placed()` lays the samples. `Replay` evens out the clock, because FIT keeps whole seconds.
+
 ### Ride rendering
 
 All of it is Three.js (`stage.ts`: renderer, camera, scene); MapLibre is only for the planner and the minimap (`map.ts`).

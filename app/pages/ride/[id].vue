@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// Ride: the trainer's power moves you along the route, and the route's slope goes back to it
+// Ride: the trainer's power moves you along the route, and the route's slope goes back to it.
+// With `?replay` the id is a recorded ride's, and that is played over instead
 import { buildCourse } from '~/lib/buildCourse'
 import { clearView, droneAt, eyesAt, slopeAt } from '~/lib/camera'
 import { Coach, type Cue } from '~/lib/coach'
@@ -13,6 +14,7 @@ import { findLandmarks, type Landmark } from '~/lib/landmarks'
 import { isAhead } from '~/lib/placeSign'
 import { blend, DAY, DUSK, lightNow, MORNING, NIGHT, OUTSIDE, setLight } from '~/lib/light'
 import { nextSpeed, windGrade } from '~/lib/physics'
+import { Replay } from '~/lib/replay'
 import { leanAt, pathAt, pathHeading } from '~/lib/roadPath'
 import { rides, routes, type SavedRide, type SavedRoute } from '~/lib/store'
 import { buildStage, type Stage } from '~/lib/stage'
@@ -31,6 +33,8 @@ const FOV = 36.87
 const TRAINER_LAG = 1
 /** How long each measure is drawn over the profile */
 const SHOWN_MS = 20_000
+/** A replay waits no longer than this for the road to be there */
+const PATIENCE_MS = 10_000
 const CAMERAS = {
   chase: { label: '追走', back: 15, up: 5, ahead: 11 },
   drone: { label: 'ドローン', back: 90, up: 55, ahead: 25 },
@@ -44,7 +48,13 @@ type CameraName = keyof typeof CAMERAS
 const SKIES = { morning: { label: '朝', light: MORNING }, day: { label: '昼', light: DAY }, dusk: { label: '夕方', light: DUSK }, night: { label: '夜', light: NIGHT }, now: { label: '現在時刻', light: undefined } }
 
 const el = ref<HTMLDivElement>()
-const route = shallowRef<SavedRoute>()
+const route = shallowRef<Pick<SavedRoute, 'id' | 'name' | 'course'>>()
+/** The ride being played over, if it's that */
+const replayed = shallowRef<SavedRide>()
+/** It was recorded without a power meter */
+const powerless = ref(false)
+/** Somewhere new, whose road isn't there yet */
+const loading = ref(false)
 const missing = ref(false)
 const running = ref(false)
 const done = shallowRef<SavedRide>()
@@ -69,6 +79,7 @@ const spot = shallowRef<Landmark>()
 const outside = ref(OUTSIDE[0])
 const demoPower = ref(180)
 const camera = ref<CameraName>('rider')
+const asked = { id: String(useRoute().params.id), replay: useRoute().query.replay !== undefined }
 const settings = reactive({ rider: 70, bike: 9, difficulty: 100, thrill: 70, coach: true, sky: 'now' as keyof typeof SKIES, windFrom: 0, windForce: 0 })
 /** 1 at the usual 70% */
 const rush = computed(() => settings.thrill / 70)
@@ -108,6 +119,9 @@ let coach: Coach | undefined
 let voice: Voice | undefined
 let namedTo = 0
 let ready = false
+let replay: Replay | undefined
+/** Seconds into the ride that's played over */
+let played = 0
 
 const course = computed<Course | undefined>(() => route.value?.course)
 const isLoop = computed(() => !!course.value && distance(course.value.points[0]!, course.value.points.at(-1)!) < 60)
@@ -315,6 +329,7 @@ function start(c: Course, stage: Stage, calm: boolean) {
   let fov = FOV
   let builtAt = -Infinity
   let builtS = -Infinity
+  const soughtAt = last
 
   const terrainAt = (p: [number, number]) => stage.ground.heightAt(p)
 
@@ -327,7 +342,9 @@ function start(c: Course, stage: Stage, calm: boolean) {
     const grade = valueAt(c, c.grade, s)
     // None of it gets into a tunnel
     open += ((tunnelAt(c, s) ? 0 : 1) - open) * (1 - Math.exp(-real))
-    const blowing = windAt(settings.windFrom, settings.windForce, gusts + now / 1000)
+    const then = replay?.at(played)
+    // What blew then isn't in the record
+    const blowing = then ? [0, 0] as const : windAt(settings.windFrom, settings.windForce, gusts + now / 1000)
     const wind: Wind = [blowing[0] * open, blowing[1] * open]
     const road = pathHeading(c, s)
     const air = felt(wind, road)
@@ -336,10 +353,23 @@ function start(c: Course, stage: Stage, calm: boolean) {
     // What the pedals say comes before what the trainer works out
     const pedalling = pedals && now - pedals.at < STALE_MS ? pedals : undefined
     const measured = !!trainer || !!meter
-    const power = measured ? Math.max(0, pedalling?.power ?? (live ? (reading.power ?? 0) : 0)) : demoPower.value
-    const cadence = measured ? (pedalling?.cadence ?? (live ? reading.cadence : undefined)) : demoPower.value > 0 ? 85 : 0
+    const power = then ? then.power : measured ? Math.max(0, pedalling?.power ?? (live ? (reading.power ?? 0) : 0)) : demoPower.value
+    const cadence = then ? then.cadence : measured ? (pedalling?.cadence ?? (live ? reading.cadence : undefined)) : demoPower.value > 0 ? 85 : 0
 
-    if (running.value) {
+    if (then) {
+      const there = stage.road.heightAt(s) !== undefined || now - soughtAt > PATIENCE_MS
+      loading.value = running.value && !there
+      if (running.value && there) {
+        played = Math.min(replay!.duration, played + due)
+        if (played >= replay!.duration) running.value = false
+        crank += ((then.cadence ?? (then.speed > 1 ? 80 : 0)) / 60) * Math.PI * 2 * real
+        wheel += (then.speed / 0.33) * real
+      }
+      const at = replay!.at(played)
+      s = at.s
+      v = running.value && there ? at.speed : 0
+      Object.assign(hud, { odo: at.odo, time: played, lap: at.lap })
+    } else if (running.value) {
       hud.time += due
       while (due > 0) {
         const dt = Math.min(due, 0.05)
@@ -476,7 +506,7 @@ function start(c: Course, stage: Stage, calm: boolean) {
       // On the small map it stays a little longer, and while it's being spoken of
       if (spot.value && !isAhead(spot.value, s - 60) && (!line.value || Math.abs(s - spot.value.s) > 400)) spot.value = undefined
       hudAt = now
-      Object.assign(hud, { power: Math.round(power), cadence: cadence === undefined ? undefined : Math.round(cadence), hr: heart && now - heart.at < 5000 ? heart.bpm : undefined, speed: v * 3.6, grade, s, wind: Math.hypot(...wind), windTurn: (Math.atan2(air.cross, -air.head) * 180) / Math.PI })
+      Object.assign(hud, { power: Math.round(power), cadence: cadence === undefined ? undefined : Math.round(cadence), hr: then ? then.hr : heart && now - heart.at < 5000 ? heart.bpm : undefined, speed: v * 3.6, grade, s, wind: Math.hypot(...wind), windTurn: (Math.atan2(air.cross, -air.head) * 180) / Math.PI })
     }
   }
   frame = requestAnimationFrame(step)
@@ -484,6 +514,12 @@ function start(c: Course, stage: Stage, calm: boolean) {
 
 function toggle() {
   error.value = ''
+  if (replay) {
+    if (!running.value && played >= replay.duration) played = 0
+    running.value = !running.value
+    if (running.value) void keepAwake()
+    return
+  }
   record ??= { id: crypto.randomUUID(), routeId: route.value!.id, name: route.value!.name, startedAt: Date.now(), climb: 0, samples: [] }
   running.value = !running.value
   if (running.value) void keepAwake()
@@ -512,20 +548,30 @@ onMounted(async () => {
   } catch {
     // Defaults will do
   }
-  const found = await routes.get(String(useRoute().params.id))
-  if (!found) return void (missing.value = true)
-  if (!found.course.tunnels) {
+  const ridden = asked.replay ? await rides.get(asked.id) : undefined
+  const saved = ridden?.course ? undefined : await routes.get(ridden?.routeId ?? asked.id)
+  const found = ridden?.course ? { id: ridden.id, name: ridden.name, course: ridden.course } : saved
+  if (!found || (asked.replay && !ridden)) return void (missing.value = true)
+  if (saved && !saved.course.tunnels) {
     // Saved before tunnels and bridges were looked up: its slopes go over the hills
     try {
-      found.course = await buildCourse(found.course.points)
-      await routes.put(found)
+      saved.course = await buildCourse(saved.course.points)
+      await routes.put(saved)
     } catch (e) {
       console.warn('Could not look up tunnels', e)
     }
   }
-  route.value = found
   const c = found.course
   trace = new Trace(c.length)
+  if (ridden) {
+    replay = new Replay(c, ridden.samples, distance(c.points[0]!, c.points.at(-1)!) < 60, !ridden.course)
+    replayed.value = ridden
+    powerless.value = !replay.hasPower
+    hud.s = replay.at(0).s
+    for (const [s, sample] of replay.places()) trace.add(s, { speed: sample.speed * 3.6, hr: sample.hr, power: replay.hasPower ? sample.power : undefined })
+    draw()
+  }
+  route.value = found
   ready = true
   air()
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -540,7 +586,7 @@ onMounted(async () => {
     cancelAnimationFrame(frame)
     start(c, mine, calm)
   })
-  if (hasServer) serverSpeaks.value = await $fetch('/api/voice/status').then((r) => r.configured, () => false)
+  if (hasServer && !ridden) serverSpeaks.value = await $fetch('/api/voice/status').then((r) => r.configured, () => false)
   window.addEventListener('keydown', onKey)
   document.addEventListener('visibilitychange', onVisible)
 })
@@ -583,16 +629,16 @@ onBeforeUnmount(() => {
     </p>
     <div v-if="flash" :key="flash" class="fill flash" :style="{ background: outside }" />
 
-    <p v-if="missing" class="panel center">このルートは見つかりません。<NuxtLink to="/">戻る</NuxtLink></p>
+    <p v-if="missing" class="panel center">{{ asked.replay ? 'この走行記録か、走ったルートが' : 'このルートは' }}見つかりません。<NuxtLink to="/">戻る</NuxtLink></p>
 
     <template v-if="course">
       <div class="panel stats">
-        <div class="hero"><b>{{ hud.power }}</b><small>W</small></div>
+        <div class="hero"><b>{{ powerless ? '–' : hud.power }}</b><small>W</small></div>
         <div><b>{{ hud.speed.toFixed(1) }}</b><small>km/h</small></div>
         <div><b>{{ hud.cadence ?? '–' }}</b><small>rpm</small></div>
         <div><b>{{ hud.hr ?? '–' }}</b><small>bpm</small></div>
         <div><b>{{ hud.grade.toFixed(1) }}</b><small>% 勾配</small></div>
-        <div v-if="settings.windForce" class="wind"><b><i :style="{ rotate: `${hud.windTurn}deg` }" aria-hidden="true">↑</i>{{ hud.wind.toFixed(0) }}</b><small>m/s {{ windName }}</small></div>
+        <div v-if="settings.windForce && !replayed" class="wind"><b><i :style="{ rotate: `${hud.windTurn}deg` }" aria-hidden="true">↑</i>{{ hud.wind.toFixed(0) }}</b><small>m/s {{ windName }}</small></div>
         <div><b>{{ (hud.odo / 1000).toFixed(2) }}</b><small>km</small></div>
         <div><b>{{ clock }}</b><small>{{ isLoop ? `${hud.lap} 周目` : `残り ${((course.length - hud.s) / 1000).toFixed(1)} km` }}</small></div>
       </div>
@@ -601,17 +647,18 @@ onBeforeUnmount(() => {
         <div class="panel">
           <div class="row">
             <NuxtLink class="button" to="/">← ルート</NuxtLink>
-            <button class="primary" @click="toggle">{{ running ? '一時停止' : hud.odo ? '再開' : 'スタート' }}</button>
-            <button v-if="hud.odo" @click="finish">終了</button>
+            <button class="primary" @click="toggle">{{ running ? '一時停止' : replayed ? '再生' : hud.odo ? '再開' : 'スタート' }}</button>
+            <button v-if="hud.odo && !replayed" @click="finish">終了</button>
           </div>
-          <p v-if="!trainerName && meterName" class="muted">パワーメーターで走行（負荷は変わりません）</p>
+          <p v-if="replayed" class="muted">{{ loading ? '景色を準備しています…' : `走行記録の再現: ${replayed.name}（${new Date(replayed.startedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' })}）` }}</p>
+          <p v-else-if="!trainerName && meterName" class="muted">パワーメーターで走行（負荷は変わりません）</p>
           <p v-else-if="!trainerName" class="muted">デモ走行 {{ demoPower }} W（↑ / ↓ で変更）</p>
           <p v-else-if="!controllable" class="muted">パワーの読み取りのみ（負荷は変えられません）</p>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
         </div>
 
         <!-- Back on a pause, which is also what a lost trainer brings about -->
-        <section v-if="!running" class="panel" aria-labelledby="before">
+        <section v-if="!running && !replayed" class="panel" aria-labelledby="before">
           <h2 id="before">走る前の準備</h2>
           <button :disabled="!bluetooth || !!pairing.what" @click="toggleTrainer">{{ waiting('trainer') || (trainerName ? `✓ ${trainerName}` : 'トレーナー接続') }}</button>
           <button :disabled="!bluetooth || !!pairing.what" @click="toggleMeter">{{ waiting('meter') || (meterName ? `✓ ${meterName}` : 'パワーメーター接続') }}</button>
@@ -650,11 +697,11 @@ onBeforeUnmount(() => {
             <label class="slide">疾走感 {{ settings.thrill }}%<input v-model.number="settings.thrill" type="range" min="0" max="100" step="10" /></label>
           </div>
           <div class="group" role="group" aria-labelledby="g-sky">
-            <h3 id="g-sky">時間帯と風</h3>
+            <h3 id="g-sky">{{ replayed ? '時間帯' : '時間帯と風' }}</h3>
             <div class="row times">
               <button v-for="(k, name) in SKIES" :key="name" :aria-pressed="settings.sky === name" @click="settings.sky = name">{{ k.label }}</button>
             </div>
-            <details>
+            <details v-if="!replayed">
               <summary>風: {{ settings.windForce ? `${QUARTERS[settings.windFrom]}から ${FORCES[settings.windForce]!.label}` : 'なし' }}</summary>
               <div class="breeze">
                 <div class="rose" role="group" aria-label="風の吹いてくる方角">
@@ -665,7 +712,7 @@ onBeforeUnmount(() => {
               <label>強さ {{ settings.windForce }}（{{ FORCES[settings.windForce]!.label }}<template v-if="settings.windForce">、平均 {{ FORCES[settings.windForce]!.speed }} m/s</template>）<input v-model.number="settings.windForce" type="range" min="0" :max="FORCES.length - 1" step="1" /></label>
             </details>
           </div>
-          <div class="group" role="group" aria-labelledby="g-ride">
+          <div v-if="!replayed" class="group" role="group" aria-labelledby="g-ride">
             <h3 id="g-ride">{{ canSpeak ? '負荷とコーチ' : '負荷' }}</h3>
             <label class="slide">勾配の再現度 {{ settings.difficulty }}%<input v-model.number="settings.difficulty" type="range" min="0" max="100" step="10" /></label>
             <label v-if="canSpeak"><input v-model="settings.coach" type="checkbox" /> AI コーチの声がけ</label>

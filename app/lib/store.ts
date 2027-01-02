@@ -18,6 +18,8 @@ export interface SavedRide {
   startedAt: number
   climb: number
   samples: Sample[]
+  /** For a ride brought in, where no saved route is the one it was ridden on */
+  course?: Course
 }
 
 const promised = <T>(r: IDBRequest<T>) =>

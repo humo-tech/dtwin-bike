@@ -1,6 +1,6 @@
 import { Decoder, Encoder, Profile, Stream } from '@garmin/fitsdk'
 import { unzipSync } from 'fflate'
-import type { LngLat } from './geo'
+import { distance, type LngLat } from './geo'
 import { nameOf, readText } from './text'
 
 export interface Sample {
@@ -149,8 +149,8 @@ function textAware(stream: Stream): Stream {
   return stream
 }
 
-/** The track in a FIT activity or course, or in a ZIP holding one (Garmin's downloads) */
-export function readFitTrack(bytes: Uint8Array): { line: LngLat[]; name?: string } {
+/** What's in a FIT file, or in a ZIP holding one (Garmin's downloads) */
+function decoded<T>(bytes: Uint8Array): T {
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
     const file = Object.entries(unzipSync(bytes)).find(([n]) => n.toLowerCase().endsWith('.fit'))
     if (!file) throw new Error('ZIP の中に FIT ファイルがありません')
@@ -158,13 +158,56 @@ export function readFitTrack(bytes: Uint8Array): { line: LngLat[]; name?: string
   }
   const decoder = new Decoder(textAware(Stream.fromByteArray(bytes)))
   if (!decoder.isFIT()) throw new Error('FIT ファイルではありません')
-  const { messages } = decoder.read() as {
-    messages: { recordMesgs?: { positionLat?: number; positionLong?: number }[]; courseMesgs?: { name?: string }[] }
+  return (decoder.read() as unknown as { messages: T }).messages
+}
+
+const NO_TRACK = 'GPS の軌跡が入っていません（室内の記録？）'
+
+interface Recorded {
+  timestamp?: Date
+  positionLat?: number
+  positionLong?: number
+  altitude?: number
+  enhancedAltitude?: number
+  distance?: number
+  speed?: number
+  enhancedSpeed?: number
+  power?: number
+  cadence?: number
+  heartRate?: number
+}
+
+/** A ride out of a FIT activity. `own` is one this app has written, whose places are on the course to the metre */
+export function readFitRide(bytes: Uint8Array): { samples: Sample[]; climb: number; own: boolean } {
+  const m = decoded<{ recordMesgs?: Recorded[]; sessionMesgs?: { totalAscent?: number }[]; fileIdMesgs?: { manufacturer?: string | number; serialNumber?: number }[] }>(bytes)
+  const samples: Sample[] = []
+  for (const r of m.recordMesgs ?? []) {
+    if (r.positionLat === undefined || r.positionLong === undefined || !r.timestamp) continue
+    const at: LngLat = [r.positionLong / SEMI, r.positionLat / SEMI]
+    const before = samples.at(-1)
+    const t = r.timestamp.getTime()
+    if (before && t <= before.t) continue
+    const gone = before ? distance([before.lng, before.lat], at) : 0
+    const dist = Math.max(before?.dist ?? 0, r.distance ?? (before ? before.dist + gone : 0))
+    const sample: Sample = { t, lng: at[0], lat: at[1], ele: r.enhancedAltitude ?? r.altitude ?? before?.ele ?? 0, dist, speed: r.enhancedSpeed ?? r.speed ?? (before ? ((dist - before.dist) / (t - before.t)) * 1000 : 0), power: r.power ?? 0 }
+    if (r.cadence !== undefined) sample.cadence = r.cadence
+    if (r.heartRate !== undefined) sample.hr = r.heartRate
+    samples.push(sample)
   }
+  if (samples.length < 2) throw new Error(m.recordMesgs?.length ? NO_TRACK : '走行記録ではありません')
+  if (samples.at(-1)!.dist - samples[0]!.dist < 50) throw new Error('記録が短すぎます')
+  const file = m.fileIdMesgs?.[0]
+  const risen = samples.reduce((sum, s, i) => sum + (i ? Math.max(0, s.ele - samples[i - 1]!.ele) : 0), 0)
+  return { samples, climb: m.sessionMesgs?.[0]?.totalAscent ?? risen, own: file?.manufacturer === 'development' && file.serialNumber === 1 }
+}
+
+/** The track in a FIT activity or course */
+export function readFitTrack(bytes: Uint8Array): { line: LngLat[]; name?: string } {
+  const messages = decoded<{ recordMesgs?: Recorded[]; courseMesgs?: { name?: string }[] }>(bytes)
   const line: LngLat[] = []
   for (const r of messages.recordMesgs ?? []) {
     if (r.positionLat !== undefined && r.positionLong !== undefined) line.push([r.positionLong / SEMI, r.positionLat / SEMI])
   }
-  if (line.length < 2) throw new Error('GPS の軌跡が入っていません（室内の記録？）')
+  if (line.length < 2) throw new Error(NO_TRACK)
   return { line, name: nameOf(messages.courseMesgs?.[0]?.name) }
 }

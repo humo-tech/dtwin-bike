@@ -2,13 +2,14 @@
 // Plan: click out a route on real roads, or bring one in, see its slopes, and keep it
 import { buildCourse } from '~/lib/buildCourse'
 import { pointAt, type Course } from '~/lib/course'
-import { encodeRide, readFitTrack } from '~/lib/fit'
+import { encodeRide, readFitRide, readFitTrack } from '~/lib/fit'
 import type { LngLat } from '~/lib/geo'
 import { download, readGpx, readKml, writeGpx } from '~/lib/gpx'
 import { findLoop } from '~/lib/loop'
 import { courseBounds, createMap, maplibregl, showCourse, showSearch } from '~/lib/map'
 import { laidOnRoads } from '~/lib/matching'
 import { isOutline, missed, MOST, readPoints, thinned, withoutSpurs } from '~/lib/outline'
+import { fits, lineOf } from '~/lib/replay'
 import { findPlaces, type Place } from '~/lib/places'
 import { findRoad, findRoute } from '~/lib/routing'
 import { shelf, UNDO_MS } from '~/lib/shelf'
@@ -45,7 +46,8 @@ const ROUTES_SHOWN = 5
 const RIDES_SHOWN = 3
 const sortedRoutes = computed(() => [...savedRoutes.value].sort(ORDERS[order.value].by))
 const shownRoutes = computed(() => (unfolded.value ? sortedRoutes.value : few(sortedRoutes.value, ROUTES_SHOWN, (r) => r.id === savedId.value || r.id === renaming.id || goneRoutes.has(r.id))))
-const shownRides = computed(() => few(savedRides.value, RIDES_SHOWN, (r) => goneRides.has(r.id)))
+const ridesUnfolded = ref(false)
+const shownRides = computed(() => ridesUnfolded.value ? savedRides.value : few(savedRides.value, RIDES_SHOWN, (r) => goneRides.has(r.id)))
 watch(order, (o) => localStorage.setItem(ORDER_KEY, o))
 const outline = reactive({ open: false, text: '' })
 /** The waypoints came from elsewhere and are only roughly where they should be */
@@ -275,6 +277,40 @@ function importFile(ev: Event) {
     signal.throwIfAborted()
     if (isOutline(track.line)) sketch(track.line, track.name ?? called)
     else await adopt(track, called, signal)
+  })
+}
+
+/** Plays a ride over, on the route it was ridden on; where none is saved, on one made out of its own track */
+async function replay(r: SavedRide, own = true, signal?: AbortSignal) {
+  if (!r.course) {
+    const all = [...savedRoutes.value].sort((a, b) => Number(b.id === r.routeId) - Number(a.id === r.routeId))
+    const on = all.find((o) => !goneRoutes.has(o.id) && fits(o.course, r.samples))
+    if (on) r = { ...r, routeId: on.id }
+    else {
+      busy.value = '走った道を調べています…'
+      const line = lineOf(r.samples)
+      // What the app wrote lies on the roads already
+      const roads = own ? undefined : await laidOnRoads(line, signal)
+      r = { ...r, course: await buildCourse(roads?.line ?? line, signal) }
+    }
+    signal?.throwIfAborted()
+    await rides.put(r)
+  }
+  await navigateTo(`/ride/${r.id}?replay`)
+}
+
+function importRide(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  void run('走行記録を読んでいます…', async (signal) => {
+    const { samples, climb, own } = readFitRide(new Uint8Array(await file.arrayBuffer()))
+    signal.throwIfAborted()
+    const startedAt = samples[0]!.t
+    // Files keep whole seconds
+    const known = savedRides.value.find((r) => !goneRides.has(r.id) && r.samples.length === samples.length && Math.abs(r.samples[0]!.t - startedAt) < 2000)
+    await replay(known ?? { id: crypto.randomUUID(), routeId: '', name: file.name.replace(/\.\w+$/, '').normalize('NFC'), startedAt, climb, samples }, own, signal)
   })
 }
 
@@ -558,17 +594,23 @@ onBeforeUnmount(() => {
         <button v-if="savedRoutes.length > ROUTES_SHOWN" class="fold" :aria-expanded="unfolded" @click="unfolded = !unfolded">{{ unfolded ? '▴ 折りたたむ' : `▾ すべて表示（全 ${savedRoutes.length} 件）` }}</button>
       </section>
 
-      <section v-if="savedRides.length">
-        <h2>走行記録<template v-if="savedRides.length > RIDES_SHOWN">（直近 {{ RIDES_SHOWN }} 件）</template></h2>
+      <section>
+        <div class="row titled">
+          <h2>走行記録</h2>
+          <label class="button small">FIT を読んで再現<input type="file" accept=".fit,.zip" hidden @change="importRide" /></label>
+        </div>
+        <p v-if="!savedRides.length" class="muted">まだありません</p>
         <TransitionGroup name="row">
           <div v-for="r in shownRides" :key="r.id" class="line" :class="{ gone: goneRides.has(r.id) }">
             <button class="item" title="FIT をダウンロード" :disabled="goneRides.has(r.id)" @click="exportFit(r)">
               <span>{{ r.name }}</span><small v-if="goneRides.has(r.id)" class="muted">削除しました</small><small v-else class="muted">{{ new Date(r.startedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' }) }} ・ {{ km(r.samples.at(-1)?.dist ?? 0) }} km ・ FIT ↓</small>
             </button>
+            <button v-if="!goneRides.has(r.id)" title="再現" :aria-label="`${r.name} の走行を再現`" :disabled="!!busy || r.samples.length < 2" @click="run('走行記録を開いています…', (signal) => replay(r, true, signal))">▶</button>
             <button :aria-label="goneRides.has(r.id) ? `${r.name} の記録を元に戻す` : `${r.name} の記録を削除`" @click="toggleGone(rideList, r, $event)">{{ goneRides.has(r.id) ? '元に戻す' : '×' }}</button>
           </div>
         </TransitionGroup>
-        <p class="muted"><a href="https://connect.garmin.com/modern/import-data" target="_blank" rel="noopener">Garmin Connect のインポート</a>に FIT をドロップすると登録されます。</p>
+        <button v-if="savedRides.length > RIDES_SHOWN" class="fold" :aria-expanded="ridesUnfolded" @click="ridesUnfolded = !ridesUnfolded">{{ ridesUnfolded ? '▴ 折りたたむ' : `▾ すべて表示（全 ${savedRides.length} 件）` }}</button>
+        <p v-if="savedRides.length" class="muted"><a href="https://connect.garmin.com/modern/import-data" target="_blank" rel="noopener">Garmin Connect のインポート</a>に FIT をドロップすると登録されます。</p>
       </section>
     </aside>
 
@@ -605,6 +647,7 @@ textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; 
 .search button { flex: none; }
 .titled { justify-content: space-between; }
 .titled select { padding: 2px 6px; border: 1px solid var(--line); border-radius: 8px; background: #171b36; font-size: 12px; }
+.small { padding: 3px 10px; font-size: 12px; }
 .fold { width: 100%; padding: 4px; font-size: 12px; color: var(--ink-2); }
 .box .line { margin: 0; }
 .brought { display: grid; gap: 6px; justify-items: start; }
