@@ -65,7 +65,7 @@ describe('skins', () => {
     const leg = limbSkin(LEG)
     const c = bonesAt(Math.PI, 1, 1).legs[0]!
     const back = (calf: number) => { const out = new Float32Array(leg.rings * SIDES * 3); leg.place({ chain: c, side: -1, calf }, out); return Math.max(...Array.from({ length: out.length / 3 }, (_, i) => at(out, i)).filter((p) => Math.abs(p.y - c.joint.y + 0.12) < 0.02).map((p) => p.z)) }
-    expect(back(1)).toBeGreaterThan(back(0) + 0.004)
+    expect(back(1)).toBeGreaterThan(back(0) + 0.002)
   })
   it('face outward', () => {
     const now = bonesAt(1, 1, 1)

@@ -110,18 +110,17 @@ export const LEG: Build = {
   upper: THIGH, lower: SHANK,
   girth: [[-0.06, 0.04, 0.04], [-0.03, 0.078, 0.08], [0.03, 0.09, 0.094], [0.1, 0.09, 0.094], [0.2, 0.08, 0.084], [0.3, 0.063, 0.066], [0.38, 0.051, 0.053], [0.43, 0.049, 0.051], [0.48, 0.045, 0.045], [0.55, 0.044, 0.043], [0.62, 0.039, 0.039], [0.69, 0.031, 0.033], [0.76, 0.026, 0.03], [0.82, 0.027, 0.033], [0.86, 0.029, 0.035]],
   muscles: [
-    { s: 0.2, t: Q, up: 0.12, down: 0.12, round: 0.55, high: 0.008, more: 0.006, by: 'push' },
-    { s: 0.25, t: 0.4, up: 0.12, down: 0.08, round: 0.5, high: 0.008, more: 0.008, by: 'push' },
+    { s: 0.2, t: Q, up: 0.14, down: 0.13, round: 0.8, high: 0.006, more: 0.003, by: 'push' },
+    { s: 0.24, t: 0.4, up: 0.14, down: 0.1, round: 0.7, high: 0.005, more: 0.003, by: 'push' },
     // The drop over the knee, on its inner side
-    { s: 0.355, t: Math.PI - 0.65, up: 0.06, down: 0.03, round: 0.45, high: 0.011, more: 0.007, by: 'push' },
-    { s: 0.22, t: -Q, up: 0.1, down: 0.12, round: 0.7, high: 0.01, more: 0.005, by: 'calf' },
-    { s: 0.43, t: Q, up: 0.03, down: 0.025, round: 0.5, high: 0.005, more: 0.016, by: 'bent' },
-    // The calf's two heads, the inner one longer, cut off short below, with a furrow between them
-    { s: 0.555, t: -Q - 0.62, up: 0.06, down: 0.042, round: 0.5, high: 0.027, more: 0.011, by: 'calf' },
-    { s: 0.54, t: -Q + 0.62, up: 0.055, down: 0.036, round: 0.46, high: 0.022, more: 0.009, by: 'calf' },
-    { s: 0.56, t: -Q, up: 0.04, down: 0.05, round: 0.17, high: -0.007, more: -0.004, by: 'calf' },
-    { s: 0.65, t: -Q, up: 0.04, down: 0.06, round: 0.7, high: 0.006 },
-    { s: 0.55, t: Q - 0.6, up: 0.05, down: 0.1, round: 0.35, high: 0.006 },
+    { s: 0.34, t: Math.PI - 0.65, up: 0.08, down: 0.05, round: 0.65, high: 0.006, more: 0.003, by: 'push' },
+    { s: 0.2, t: -Q, up: 0.12, down: 0.14, round: 0.9, high: 0.007, more: 0.003, by: 'calf' },
+    { s: 0.43, t: Q, up: 0.04, down: 0.035, round: 0.65, high: 0.004, more: 0.012, by: 'bent' },
+    // The calf: one round belly, the inner head a little lower and fuller, running out into the tendon
+    { s: 0.55, t: -Q, up: 0.075, down: 0.085, round: 0.95, high: 0.013, more: 0.003, by: 'calf' },
+    { s: 0.56, t: -Q - 0.6, up: 0.065, down: 0.06, round: 0.65, high: 0.007, more: 0.003, by: 'calf' },
+    { s: 0.535, t: -Q + 0.6, up: 0.06, down: 0.055, round: 0.65, high: 0.005, more: 0.002, by: 'calf' },
+    { s: 0.55, t: Q - 0.6, up: 0.07, down: 0.11, round: 0.5, high: 0.003 },
     { s: 0.83, t: 0, up: 0.014, down: 0.014, round: 0.4, high: 0.006 },
     { s: 0.825, t: Math.PI, up: 0.014, down: 0.014, round: 0.4, high: 0.007 },
   ],
@@ -166,15 +165,15 @@ const mixed = (table: number[][], s: number): number[] => {
 }
 const turned = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 
-/** Colours each ring, darker in the furrows, which a soft light alone wouldn't show */
-function shaded(rings: number, high: (ring: number, k: number) => number, colour: (ring: number) => string): Float32Array {
+/** Colours each ring, darker in the furrows, which a soft light alone wouldn't show: by `depth` at most */
+function shaded(rings: number, high: (ring: number, k: number) => number, colour: (ring: number) => string, depth = 0.45): Float32Array {
   const out = new Float32Array(rings * SIDES * 3)
   const c = new Color()
   for (let i = 0; i < rings; i++) {
     for (let k = 0; k < SIDES; k++) {
       const at = (di: number, dk: number) => high(Math.max(0, Math.min(rings - 1, i + di)), (k + dk + SIDES) % SIDES)
       const round = (at(-3, 0) + at(3, 0) + at(0, -3) + at(0, 3)) / 4
-      c.set(colour(i)).multiplyScalar(Math.max(0.55, Math.min(1.12, 1 + (at(0, 0) - round) * 75)))
+      c.set(colour(i)).multiplyScalar(Math.max(1 - depth, Math.min(1 + depth / 4, 1 + (at(0, 0) - round) * 167 * depth)))
       c.toArray(out, (i * SIDES + k) * 3)
     }
   }
@@ -231,7 +230,7 @@ export function limbSkin({ upper, lower, girth, muscles, colour }: Build): Skin<
   const [at, along, front, across] = [v(0, 0, 0), v(0, 0, 0), v(0, 0, 0), v(0, 0, 0)]
   return {
     rings: marks.length,
-    colors: shaded(marks.length, rest, (i) => colour(marks[i]!)),
+    colors: shaded(marks.length, rest, (i) => colour(marks[i]!), 0.12),
     place({ chain: { top, joint, end }, side, push = 0, calf = 0 }, out) {
       const a = joint.clone().sub(top).normalize()
       const b = end.clone().sub(joint).normalize()
