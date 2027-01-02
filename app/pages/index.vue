@@ -302,8 +302,8 @@ function importRide(ev: Event) {
     const { samples, climb, own } = readFitRide(new Uint8Array(await file.arrayBuffer()))
     signal.throwIfAborted()
     const startedAt = samples[0]!.t
-    // Files keep whole seconds
-    const known = savedRides.value.find((r) => !goneRides.has(r.id) && r.samples.length === samples.length && Math.abs(r.samples[0]!.t - startedAt) < 2000)
+    // Files keep whole seconds, and one of two samples in the same
+    const known = savedRides.value.find((r) => !goneRides.has(r.id) && Math.abs(r.samples[0]!.t - startedAt) < 2000 && Math.abs(r.samples.at(-1)!.dist - samples.at(-1)!.dist) < 5)
     const ride = known ?? { id: crypto.randomUUID(), routeId: '', name: file.name.replace(/\.\w+$/, '').normalize('NFC'), startedAt, climb, samples }
     if (!own) busy.value = '走った道を調べています…'
     await replay(own ? ride : await withTrack(ride, false, signal), own, signal)
